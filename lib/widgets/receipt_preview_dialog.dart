@@ -3,6 +3,7 @@ import 'package:intl/intl.dart' hide TextDirection;
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/models.dart';
 import '../services/printer_service.dart';
+import '../services/receipt_renderer.dart';
 
 class ReceiptPreviewDialog extends StatefulWidget {
   final Order order;
@@ -71,6 +72,12 @@ class _ReceiptPreviewDialogState extends State<ReceiptPreviewDialog> {
     } catch (_) {}
   }
 
+  String _bidiLtr(Object? val) {
+    final str = val?.toString() ?? '';
+    if (str.isEmpty) return '';
+    return '\u2066$str\u2069';
+  }
+
   String _money(num value) {
     final isNeg = value < 0;
     final fixed = value.abs().toStringAsFixed(2);
@@ -86,7 +93,8 @@ class _ReceiptPreviewDialogState extends State<ReceiptPreviewDialog> {
       buf.write(intDigits[i]);
     }
     buf.write('.$decPart');
-    return (isNeg ? '-' : '') + buf.toString();
+    final numStr = (isNeg ? '-' : '') + buf.toString();
+    return _bidiLtr(numStr);
   }
 
   String _fmtQty(num qty, {bool isWeighed = false, bool isArabic = false}) {
@@ -98,9 +106,9 @@ class _ReceiptPreviewDialogState extends State<ReceiptPreviewDialog> {
       s = d.toStringAsFixed(2).replaceAll(RegExp(r'0+$'), '').replaceAll(RegExp(r'\.$'), '');
     }
     if (isWeighed) {
-      return isArabic ? '$s كغ' : '$s KG';
+      return isArabic ? '${_bidiLtr(s)} كغ' : '$s KG';
     }
-    return s;
+    return _bidiLtr(s);
   }
 
   Future<void> _handlePrint() async {
@@ -327,10 +335,14 @@ class _ReceiptPreviewDialogState extends State<ReceiptPreviewDialog> {
                         ),
 
                         // معلومات الوصل والزبون
-                        Text(isArabic ? 'التاريخ    : $dateStr' : 'Date   : $dateStr',
-                            style: const TextStyle(fontSize: 11)),
-                        Text(isArabic ? 'رقم الطلب : #$shortId' : 'Order  : #$shortId',
-                            style: const TextStyle(fontSize: 11)),
+                        Text(
+                          isArabic ? 'التاريخ    : ${_bidiLtr(dateStr)}' : 'Date   : $dateStr',
+                          style: const TextStyle(fontSize: 11),
+                        ),
+                        Text(
+                          isArabic ? 'رقم الطلب : ${_bidiLtr('#$shortId')}' : 'Order  : #$shortId',
+                          style: const TextStyle(fontSize: 11),
+                        ),
                         Text(
                           isArabic
                               ? 'اسم الزبون : ${widget.customerName.isEmpty ? "-" : widget.customerName}'
@@ -341,8 +353,10 @@ class _ReceiptPreviewDialogState extends State<ReceiptPreviewDialog> {
                           ),
                         ),
                         if (widget.customerPhone.isNotEmpty)
-                          Text(isArabic ? 'الهاتف    : ${widget.customerPhone}' : 'Tel    : ${widget.customerPhone}',
-                              style: const TextStyle(fontSize: 11)),
+                          Text(
+                            isArabic ? 'الهاتف    : ${_bidiLtr(widget.customerPhone)}' : 'Tel    : ${widget.customerPhone}',
+                            style: const TextStyle(fontSize: 11),
+                          ),
 
                         const SizedBox(height: 6),
                         const Center(
@@ -357,12 +371,12 @@ class _ReceiptPreviewDialogState extends State<ReceiptPreviewDialog> {
                           builder: (context) {
                             final Map<String, Map<String, dynamic>> grouped = {};
                             for (final it in widget.order.items) {
-                              final name = it['productName']?.toString() ?? (isArabic ? 'منتج' : 'Produit');
+                              final rawName = it['productName']?.toString() ?? (isArabic ? 'منتج' : 'Produit');
                               final isCarton = it['isCarton'] == true;
                               final isWeighed = it['isWeighed'] == true;
                               final price = (it['price'] as num? ?? 0).toDouble();
                               final unitsPerCarton = (it['unitsPerCarton'] as num? ?? 1).toInt();
-                              final key = '$name-$isCarton-$isWeighed-$price-$unitsPerCarton';
+                              final key = '$rawName-$isCarton-$isWeighed-$price-$unitsPerCarton';
                               final qty = (it['quantity'] as num? ?? 0).toDouble();
                               final flavor = it['flavor']?.toString() ?? '';
 
@@ -375,7 +389,8 @@ class _ReceiptPreviewDialogState extends State<ReceiptPreviewDialog> {
                                 }
                               } else {
                                 grouped[key] = {
-                                  'productName': name,
+                                  'rawName': rawName,
+                                  'productName': isArabic ? toArabicProductName(rawName) : rawName,
                                   'quantity': qty,
                                   'total': qty * price,
                                   'price': price,
@@ -417,7 +432,7 @@ class _ReceiptPreviewDialogState extends State<ReceiptPreviewDialog> {
                                     crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
                                       Text(
-                                        '$idx. $name ($typeLabel)',
+                                        isArabic ? '${_bidiLtr("$idx.")} $name ($typeLabel)' : '$idx. $name ($typeLabel)',
                                         style: const TextStyle(
                                           fontWeight: FontWeight.w600,
                                           fontSize: 11.5,
@@ -459,7 +474,7 @@ class _ReceiptPreviewDialogState extends State<ReceiptPreviewDialog> {
                                           ),
                                           child: Text(
                                             isArabic
-                                                ? '   سعر الكرتون: ${_money(price)} دج  •  سعر الحبة: ${_money(piecePrice)} دج ($unitsPerCarton حبة)'
+                                                ? '   سعر الكرتون: ${_money(price)} دج  •  سعر الحبة: ${_money(piecePrice)} دج (${_bidiLtr(unitsPerCarton)} حبة)'
                                                 : '   Prix Crt: ${_money(price)} DA  •  Prix Pce: ${_money(piecePrice)} DA ($unitsPerCarton pcs)',
                                             style: const TextStyle(
                                               fontSize: 9.5,
@@ -682,7 +697,7 @@ class _ReceiptPreviewDialogState extends State<ReceiptPreviewDialog> {
                         ),
                         Center(
                           child: Text(
-                            isArabic ? 'الهاتف: 0666629473' : 'Tel: 0666629473',
+                            isArabic ? 'الهاتف: ${_bidiLtr("0666629473")}' : 'Tel: 0666629473',
                             style: const TextStyle(fontSize: 10, color: Colors.grey),
                           ),
                         ),

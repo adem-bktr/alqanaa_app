@@ -13,9 +13,131 @@ class RenderedReceipt {
   const RenderedReceipt(this.png, this.width, this.height);
 }
 
+/// ترجمة وتطابق أسماء المنتجات للغة العربية للمعاينة والطباعة فقط
+String toArabicProductName(String rawName) {
+  final s = rawName.trim();
+  if (s.isEmpty) return '';
+
+  final String upper = s.toUpperCase();
+
+  // 1. قاموس تطابق كامل وعصري للمنتجات الشائعة
+  final Map<String, String> exactMap = {
+    'HALWA TWAM 200PC': 'حلوى توام 200 قطعة',
+    'HALWA TWAM 200 PCS': 'حلوى توام 200 قطعة',
+    'HALWA TWAM 200 PC': 'حلوى توام 200 قطعة',
+    'NAPOLI 220G': 'نابولي 220 غ',
+    'NAPOLI 220 G': 'نابولي 220 غ',
+    'MILKA 17PC': 'ميلكا 17 قطعة',
+    'MILKA 17 PCS': 'ميلكا 17 قطعة',
+    'MILKA 17 PC': 'ميلكا 17 قطعة',
+    'MOMENT TABLETTE OREO': 'مومون أوريو',
+    'MOMENT OREO': 'مومون أوريو',
+    'MAXON WAFER 24PC': 'ماكسون وافر 24 قطعة',
+    'MAXON WAFER 24 PCS': 'ماكسون وافر 24 قطعة',
+    'MAXON WAFER 24 PC': 'ماكسون وافر 24 قطعة',
+  };
+
+  if (exactMap.containsKey(upper)) {
+    return exactMap[upper]!;
+  }
+
+  // 2. قاموس الكلمات والعلامات التجارية
+  final Map<String, String> wordMap = {
+    'HALWA': 'حلوى',
+    'TWAM': 'توام',
+    'NAPOLI': 'نابولي',
+    'MILKA': 'ميلكا',
+    'MOMENT': 'مومون',
+    'OREO': 'أوريو',
+    'MAXON': 'ماكسون',
+    'WAFER': 'وافر',
+    'GAFRETTES': 'قوفريط',
+    'GAFRETTE': 'قوفريط',
+    'BISCUIT': 'بسكويت',
+    'BISCUITS': 'بسكويت',
+    'CHOCOLAT': 'شوكولاتة',
+    'CHOCO': 'شوكو',
+    'BONBON': 'حلوى',
+    'BONBONS': 'حلوى',
+    'JUS': 'عصير',
+    'LAIT': 'حليب',
+    'HUILE': 'زيت',
+    'SUCRE': 'سكر',
+    'CAFE': 'قهوة',
+    'THE': 'شاي',
+    'EAU': 'ماء',
+    'BOISSON': 'مشروب',
+    'SODA': 'صودا',
+    'CHIPS': 'شيبس',
+    'FROMAGE': 'جبن',
+    'BEURRE': 'زبدة',
+    'FARINE': 'فرينة',
+    'SEMOULE': 'سميد',
+    'PATES': 'عجائن',
+    'RIZ': 'أرز',
+    'TOMATE': 'طماطم',
+    'SAUCE': 'صلصة',
+    'MAYO': 'مايونيز',
+    'MAYONNAISE': 'مايونيز',
+    'KETCHUP': 'كاتشب',
+    'SAVON': 'صابون',
+    'LESSIVE': 'غسول',
+    'SHAMPOOING': 'شامبو',
+    'BOITE': 'علبة',
+    'SACHET': 'كيس',
+    'BOUTEILLE': 'قارورة',
+    'PAQUET': 'باكي',
+    'GROS': 'كبير',
+    'PETIT': 'صغير',
+  };
+
+  // استبدال وحدات القياس (مثل 200PC -> 200 قطعة، 220G -> 220 غ)
+  String text = s
+      .replaceAllMapped(RegExp(r'(\d+)\s*(?:PC|PCS)\b', caseSensitive: false), (m) => '${m[1]} قطعة')
+      .replaceAllMapped(RegExp(r'(\d+)\s*(?:G|GR)\b', caseSensitive: false), (m) => '${m[1]} غ')
+      .replaceAllMapped(RegExp(r'(\d+)\s*KG\b', caseSensitive: false), (m) => '${m[1]} كغ')
+      .replaceAllMapped(RegExp(r'(\d+)\s*L\b', caseSensitive: false), (m) => '${m[1]} ل')
+      .replaceAllMapped(RegExp(r'(\d+)\s*ML\b', caseSensitive: false), (m) => '${m[1]} مل')
+      .replaceAllMapped(RegExp(r'(\d+)\s*CL\b', caseSensitive: false), (m) => '${m[1]} سل');
+
+  final tokens = text.split(RegExp(r'\s+'));
+  bool hasTransformed = false;
+  final resultTokens = <String>[];
+
+  for (int i = 0; i < tokens.length; i++) {
+    final token = tokens[i];
+    final tokenUpper = token.toUpperCase();
+
+    // التجاهل الذكي لكلمة TABLETTE إذا كانت بين MOMENT و OREO
+    if (tokenUpper == 'TABLETTE' && i > 0 && tokens[i - 1].toUpperCase() == 'MOMENT') {
+      continue;
+    }
+
+    if (wordMap.containsKey(tokenUpper)) {
+      resultTokens.add(wordMap[tokenUpper]!);
+      hasTransformed = true;
+    } else {
+      resultTokens.add(token);
+    }
+  }
+
+  final result = resultTokens.join(' ').trim();
+  if (result.isNotEmpty && (hasTransformed || result != s)) {
+    return result;
+  }
+  return s;
+}
+
 /// يرسم الوصل **بنفس تصميم نافذة المعاينة** (ReceiptPreviewDialog) كصورة،
 /// فتُطبع الأسماء العربية كما هي بدل تحويلها لحروف لاتينية، ويتطابق الشكل المطبوع مع المعاينة.
 class ReceiptRenderer {
+  /// أداة لعزل الأرقام والنصوص LTR داخل الفقرة العربية لتفادي اختلاط الاتجاهات (BiDi Isolate)
+  static String _bidiLtr(Object? val) {
+    final str = val?.toString() ?? '';
+    if (str.isEmpty) return '';
+    return '\u2066$str\u2069';
+  }
+
   static String _money(num value) {
     final isNeg = value < 0;
     final fixed = value.abs().toStringAsFixed(2);
@@ -31,7 +153,8 @@ class ReceiptRenderer {
       buf.write(intDigits[i]);
     }
     buf.write('.$decPart');
-    return (isNeg ? '-' : '') + buf.toString();
+    final numStr = (isNeg ? '-' : '') + buf.toString();
+    return _bidiLtr(numStr);
   }
 
   static String _fmtQty(num qty, {bool isWeighed = false, bool isArabic = false}) {
@@ -43,9 +166,9 @@ class ReceiptRenderer {
       s = d.toStringAsFixed(3).replaceAll(RegExp(r'0+$'), '').replaceAll(RegExp(r'\.$'), '');
     }
     if (isWeighed) {
-      return isArabic ? '$s كغ' : '$s KG';
+      return isArabic ? '${_bidiLtr(s)} كغ' : '$s KG';
     }
-    return s;
+    return _bidiLtr(s);
   }
 
   // ══════════════════════════════════════════════════════
@@ -160,11 +283,11 @@ class ReceiptRenderer {
       addText('بيع المواد الغذائية بالجملة', 10.5, align: TextAlign.center);
       addDashed();
 
-      addText('التاريخ    : $dateStr', 11, bold: false);
-      addText('رقم الطلب : #$shortId', 11, bold: false);
+      addText('التاريخ    : ${_bidiLtr(dateStr)}', 11, bold: false);
+      addText('رقم الطلب : ${_bidiLtr('#$shortId')}', 11, bold: false);
       addText('اسم الزبون : ${customerName.trim().isEmpty ? "-" : customerName.trim()}', 12);
       if (customerPhone.trim().isNotEmpty) {
-        addText('الهاتف    : ${customerPhone.trim()}', 11, bold: false);
+        addText('الهاتف    : ${_bidiLtr(customerPhone.trim())}', 11, bold: false);
       }
       addDashed();
     } else {
@@ -184,12 +307,12 @@ class ReceiptRenderer {
     // ── المنتجات (مجمّعة حسب الاسم والنوع والسعر وسعر الحبة) ──
     final Map<String, Map<String, dynamic>> grouped = {};
     for (final it in order.items) {
-      final name = it['productName']?.toString() ?? (isArabic ? 'منتج' : 'Produit');
+      final rawName = it['productName']?.toString() ?? (isArabic ? 'منتج' : 'Produit');
       final isCarton = it['isCarton'] == true;
       final isWeighed = it['isWeighed'] == true;
       final price = (it['price'] as num? ?? 0).toDouble();
       final unitsPerCarton = (it['unitsPerCarton'] as num? ?? 1).toInt();
-      final key = '$name-$isCarton-$isWeighed-$price-$unitsPerCarton';
+      final key = '$rawName-$isCarton-$isWeighed-$price-$unitsPerCarton';
       final qty = (it['quantity'] as num? ?? 0).toDouble();
       final flavor = it['flavor']?.toString() ?? '';
 
@@ -203,7 +326,8 @@ class ReceiptRenderer {
         }
       } else {
         grouped[key] = {
-          'productName': name,
+          'rawName': rawName,
+          'productName': isArabic ? toArabicProductName(rawName) : rawName,
           'quantity': qty,
           'total': qty * price,
           'price': price,
@@ -219,7 +343,7 @@ class ReceiptRenderer {
 
     int idx = 1;
     for (final data in grouped.values) {
-      final name = data['productName'] as String;
+      final displayName = data['productName'] as String;
       final qty = data['quantity'] as double;
       final totalItem = data['total'] as double;
       final price = data['price'] as double;
@@ -232,15 +356,14 @@ class ReceiptRenderer {
           ? (isArabic ? 'كغ' : 'KG')
           : (isCarton ? (isArabic ? 'كرتون' : 'Crt') : (isArabic ? 'حبة' : 'Unt'));
 
-      addText('$idx. $name ($typeLabel)', 11.5, gap: 1);
-
       if (isArabic) {
+        addText('${_bidiLtr('$idx.')} $displayName ($typeLabel)', 11.5, gap: 1);
         addRow('الكمية: ${_fmtQty(qty, isWeighed: isWeighed, isArabic: true)}', '${_money(totalItem)} دج',
             10.5, 11.5, lBold: false, rBold: true);
 
         if (isCarton && unitsPerCarton > 1) {
           final piecePrice = price / unitsPerCarton;
-          addText('   سعر الكرتون: ${_money(price)} دج  •  سعر الحبة: ${_money(piecePrice)} دج ($unitsPerCarton حبة)', 9.5,
+          addText('   سعر الكرتون: ${_money(price)} دج  •  سعر الحبة: ${_money(piecePrice)} دج (${_bidiLtr(unitsPerCarton)} حبة)', 9.5,
               bold: false, italic: true);
         }
 
@@ -249,6 +372,7 @@ class ReceiptRenderer {
               bold: false, italic: true);
         }
       } else {
+        addText('$idx. $displayName ($typeLabel)', 11.5, gap: 1);
         addRow('   Qte: ${_fmtQty(qty, isWeighed: isWeighed)}', '${_money(totalItem)} DA',
             10.5, 11.5, lBold: false, rBold: true);
 
@@ -341,7 +465,7 @@ class ReceiptRenderer {
 
     // ── التذييل ──
     addText(isArabic ? 'شكراً لثقتكم بنا' : 'Merci pour votre confiance !', 11, align: TextAlign.center);
-    addText(isArabic ? 'الهاتف: 0666629473' : 'Tel: 0666629473', 10, bold: false, align: TextAlign.center);
+    addText(isArabic ? 'الهاتف: ${_bidiLtr("0666629473")}' : 'Tel: 0666629473', 10, bold: false, align: TextAlign.center);
     y += pad;
 
     // ── التسجيل في صورة ──

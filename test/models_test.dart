@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:alqanaa_app/models/models.dart';
+import 'package:alqanaa_app/services/receipt_renderer.dart';
 
 void main() {
   group('Product Model Tests', () {
@@ -218,6 +219,20 @@ void main() {
       expect(formatQuantity(1.25), '1.25');
       expect(formatQuantity(1.75), '1.75');
       expect(formatQuantity(2.35), '2.35');
+    });
+  });
+
+  group('Arabic Product Name Conversion Tests', () {
+    test('toArabicProductName converts required examples accurately', () {
+      expect(toArabicProductName('HALWA TWAM 200PC'), 'حلوى توام 200 قطعة');
+      expect(toArabicProductName('NAPOLI 220G'), 'نابولي 220 غ');
+      expect(toArabicProductName('MILKA 17PC'), 'ميلكا 17 قطعة');
+      expect(toArabicProductName('MOMENT TABLETTE OREO'), 'مومون أوريو');
+      expect(toArabicProductName('MAXON WAFER 24PC'), 'ماكسون وافر 24 قطعة');
+    });
+
+    test('toArabicProductName preserves unknown products without inventing names', () {
+      expect(toArabicProductName('UNKNOWN PRODUCT BRAND 100'), 'UNKNOWN PRODUCT BRAND 100');
     });
   });
 }

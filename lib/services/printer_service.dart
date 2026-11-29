@@ -24,7 +24,6 @@ class PrinterService {
   static String? lastError;
 
   // ⚠️ طباعة وصل البلوتوث كصورة (لدعم العربية بنفس شكل المعاينة).
-  // معطّلة افتراضياً: بعض الطابعات تطبع رموزاً مشوّشة مع الصور. فعّلها فقط بعد تجربة ناجحة.
   static bool useImageReceipt = false;
 
   static bool get isConnected =>
@@ -43,6 +42,12 @@ class PrinterService {
   // التحقق هل نحن على الحاسوب
   static bool get isDesktop =>
       !kIsWeb && (Platform.isWindows || Platform.isMacOS || Platform.isLinux);
+
+  static String _bidiLtr(Object? val) {
+    final str = val?.toString() ?? '';
+    if (str.isEmpty) return '';
+    return '\u2066$str\u2069';
+  }
 
   // ══════════════════════════════════════════════════════
   //  ✅ Auto-connect
@@ -94,17 +99,22 @@ class PrinterService {
       buf.write(intDigits[i]);
     }
     buf.write('.$decPart');
-    return (isNeg ? '-' : '') + buf.toString();
+    final numStr = (isNeg ? '-' : '') + buf.toString();
+    return _bidiLtr(numStr);
   }
 
-  static String _fmtQty(num qty, {bool isWeighed = false}) {
+  static String _fmtQty(num qty, {bool isWeighed = false, bool isArabic = false}) {
     final d = qty.toDouble();
+    String s;
     if (d == d.roundToDouble()) {
-      final s = d.toInt().toString();
-      return isWeighed ? '$s KG' : s;
+      s = d.toInt().toString();
+    } else {
+      s = d.toStringAsFixed(3).replaceAll(RegExp(r'0+$'), '').replaceAll(RegExp(r'\.$'), '');
     }
-    final s = d.toStringAsFixed(3).replaceAll(RegExp(r'0+$'), '').replaceAll(RegExp(r'\.$'), '');
-    return isWeighed ? '$s KG' : s;
+    if (isWeighed) {
+      return isArabic ? '${_bidiLtr(s)} كغ' : '$s KG';
+    }
+    return _bidiLtr(s);
   }
 
   // ══════════════════════════════════════════════════════
@@ -150,7 +160,7 @@ class PrinterService {
     0x2026: '...', 0x00B0: 'deg', 0x20AC: 'EUR', 0x00A3: 'GBP',
   };
 
-  /// ✅ تحويل الأحرف إلى ASCII آمن **مع الحفاظ على المسافات** (لتنسيق أسطر الوصل)
+  /// ✅ تحويل الأحرف إلى ASCII آمن مع الحفاظ على المسافات
   static String _ascii(Object? input) {
     final s = input?.toString() ?? '';
     if (s.isEmpty) return '';
@@ -167,21 +177,15 @@ class PrinterService {
     return buf.toString();
   }
 
-  /// تنظيف **بيانات** (اسم زبون/منتج/ذوق...): ASCII + ضغط المسافات المتتالية + قص الأطراف
   static String _clean(Object? input) {
     return _ascii(input).replaceAll(RegExp(r'\s+'), ' ').trim();
   }
 
   // ══════════════════════════════════════════════════════
   //  ✅ 3. Safe wrappers
-  //  (لا نضغط المسافات هنا حتى لا يضيع تنسيق الأسطر؛ البيانات تُنظَّف بـ _clean قبل إدخالها)
   // ══════════════════════════════════════════════════════
   static List<int> _t(Generator g, Object? text, {PosStyles? styles}) {
     return g.text(_ascii(text), styles: styles ?? const PosStyles());
-  }
-
-  static PosColumn _c(Object? text, int width, PosStyles styles) {
-    return PosColumn(text: _ascii(text), width: width, styles: styles);
   }
 
   // ══════════════════════════════════════════════════════
@@ -273,11 +277,10 @@ class PrinterService {
       await PrintBluetoothThermal.disconnect;
     } catch (_) {} finally {
       _reset();
-      _hasSavedPrinter = false; // قطع يدوي: لا نعيد الاتصال تلقائياً حتى يختار المستخدم طابعة
+      _hasSavedPrinter = false;
     }
   }
 
-  /// ✅ يفحص حالة الاتصال فقط. لا يمسح العنوان المحفوظ حتى نستطيع إعادة الاتصال به.
   static Future<bool> checkConnection() async {
     try {
       final c = await PrintBluetoothThermal.connectionStatus;
@@ -289,9 +292,6 @@ class PrinterService {
     }
   }
 
-  // ══════════════════════════════════════════════════════
-  //  ✅ إعادة الاتصال التلقائي (بعد خمول الطابعة أو انقطاع الاتصال)
-  // ══════════════════════════════════════════════════════
   static Future<String?> _savedAddress() async {
     if (_connectedAddress != null && _connectedAddress!.isNotEmpty) {
       return _connectedAddress;
@@ -355,7 +355,6 @@ class PrinterService {
     }
   }
 
-  /// ✅ يتأكد من الاتصال، وإن كان مقطوعاً يحاول إعادة الاتصال بآخر طابعة تلقائياً.
   static Future<bool> ensureConnected() async {
     if (await checkConnection()) return true;
     return _reconnect();
@@ -375,7 +374,6 @@ class PrinterService {
       debugPrint('⚠️ Full send failed: $e');
     }
 
-    // Fallback: chunked send
     try {
       const size = 256;
       for (int i = 0; i < bytes.length; i += size) {
@@ -394,7 +392,6 @@ class PrinterService {
     }
   }
 
-  /// إرسال مجزّأ (للصور الكبيرة): دفعات صغيرة مع تأخير بسيط حتى لا تفيض ذاكرة الطابعة
   static Future<bool> _sendChunked(List<int> bytes,
       {int size = 512, int delayMs = 130}) async {
     debugPrint('📤 Sending ${bytes.length} bytes in chunks...');
@@ -414,7 +411,6 @@ class PrinterService {
     }
   }
 
-  /// ✅ إرسال مع إعادة محاولة: إذا فشل الإرسال (اتصال ميّت بعد خمول) نعيد الاتصال ونرسل مرة ثانية
   static Future<bool> _sendWithRetry(List<int> bytes,
       {bool chunked = false}) async {
     Future<bool> doSend() => chunked ? _sendChunked(bytes) : _send(bytes);
@@ -432,167 +428,11 @@ class PrinterService {
   }
 
   // ══════════════════════════════════════════════════════
-  //  Building the receipt (Bluetooth ESC/POS)
+  //  Building the receipt (Bluetooth ESC/POS Text Fallback)
   // ══════════════════════════════════════════════════════
   static const _line1 = '================================';
-  static const _line2 = '--------------------------------';
-  static const _dotLine = '  . . . . . . . . . . . . . . .';
-  static const _bigger = PosStyles(height: PosTextSize.size2);
-
-  // ── Header ──
-  static List<int> _buildHeader(Generator g) {
-    List<int> b = [];
-    b += g.reset();
-    b += _t(g, _line1, styles: const PosStyles(align: PosAlign.center));
-    b += _t(
-      g,
-      'AL QANAA GROSSISTE',
-      styles: const PosStyles(
-        align: PosAlign.center,
-        bold: true,
-        height: PosTextSize.size2,
-        width: PosTextSize.size2,
-      ),
-    );
-    b += _t(
-      g,
-      'Vente de produits alimentaires',
-      styles: const PosStyles(align: PosAlign.center, bold: true),
-    );
-    b += _t(g, _line1, styles: const PosStyles(align: PosAlign.center));
-    b += g.feed(1);
-    return b;
-  }
-
-  // ── Customer info ──
-  static List<int> _buildCustomerInfo({
-    required Generator g,
-    required Order order,
-    required String customerName,
-    required String customerPhone,
-    required String date,
-  }) {
-    List<int> b = [];
-    final id = _clean(order.id);
-    final shortId = id.length > 6 ? id.substring(id.length - 6) : id;
-    final name = _clean(customerName);
-    final phone = _clean(customerPhone);
-    b += _t(g, 'Date   : $date', styles: const PosStyles(bold: true));
-    b += _t(
-      g,
-      'Client : ${name.isEmpty ? "-" : name}',
-      styles: const PosStyles(bold: true),
-    );
-    if (phone.isNotEmpty) {
-      b += _t(g, 'Tel    : $phone', styles: const PosStyles(bold: true));
-    }
-    b += _t(g, 'Order  : #$shortId', styles: const PosStyles(bold: true));
-    b += _t(g, _line2, styles: const PosStyles(align: PosAlign.center));
-    return b;
-  }
-
-  // ── Table header ──
-  static List<int> _buildTableHeader(Generator g) {
-    List<int> b = [];
-    b += _t(
-      g,
-      ' # | Produit',
-      styles: const PosStyles(
-          bold: true, underline: true, height: PosTextSize.size2),
-    );
-    b += _t(
-      g,
-      '   Qte       Montant',
-      styles: const PosStyles(
-          bold: true, underline: true, height: PosTextSize.size2),
-    );
-    b += _t(g, _line2, styles: const PosStyles(align: PosAlign.center));
-    return b;
-  }
-
-  // ── Products — grouped by name & carton type ──
-  static List<int> _buildItems(Generator g, List items) {
-    List<int> b = [];
-    final Map<String, Map<String, dynamic>> grouped = {};
-    for (final it in items) {
-      final rawName = it['productName']?.toString() ?? 'Unknown product';
-      final isCarton = it['isCarton'] == true;
-      final isWeighed = it['isWeighed'] == true;
-      final key = '$rawName-$isCarton-$isWeighed';
-      final price = (it['price'] as num? ?? 0).toDouble();
-      final qty = (it['quantity'] as num? ?? 0).toDouble();
-      final flavor = _clean(it['flavor']);
-
-      if (grouped.containsKey(key)) {
-        grouped[key]!['quantity'] = (grouped[key]!['quantity'] as double) + qty;
-        grouped[key]!['total'] = (grouped[key]!['total'] as double) + (qty * price);
-        if (flavor.isNotEmpty) {
-          final flavors = grouped[key]!['flavors'] as List<String>;
-          flavors.add('$flavor (${_fmtQty(qty, isWeighed: isWeighed)})');
-        }
-      } else {
-        grouped[key] = {
-          'productName': _clean(rawName),
-          'quantity': qty,
-          'total': qty * price,
-          'isCarton': isCarton,
-          'isWeighed': isWeighed,
-          'flavors': flavor.isNotEmpty
-              ? ['$flavor (${_fmtQty(qty, isWeighed: isWeighed)})']
-              : <String>[],
-        };
-      }
-    }
-
-    int idx = 1;
-    grouped.forEach((key, data) {
-      try {
-        final name = data['productName'] as String;
-        final qty = (data['quantity'] as num).toDouble();
-        final total = (data['total'] as num).toDouble();
-        final isCarton = data['isCarton'] == true;
-        final isWeighed = data['isWeighed'] == true;
-        final type = isCarton ? 'Crt' : 'Unt';
-        final flavorsList = data['flavors'] as List<String>;
-
-        b += _t(
-          g,
-          '$idx. $name ($type)',
-          styles: const PosStyles(
-              bold: true, align: PosAlign.left, height: PosTextSize.size2, fontType: PosFontType.fontA),
-        );
-        b += g.row([
-          _c('   Qte: ${_fmtQty(qty, isWeighed: isWeighed)}', 6,
-              const PosStyles(align: PosAlign.left, height: PosTextSize.size2, fontType: PosFontType.fontA)),
-          _c('${_money(total)} DA', 6,
-              const PosStyles(
-                  align: PosAlign.right, bold: true, height: PosTextSize.size2, fontType: PosFontType.fontA)),
-        ]);
-        if (flavorsList.isNotEmpty) {
-          b += _t(
-            g,
-            '   Aromes: ${flavorsList.join(", ")}',
-            styles: const PosStyles(
-                fontType: PosFontType.fontB, height: PosTextSize.size2),
-          );
-          b += _t(g, '', styles: const PosStyles(fontType: PosFontType.fontA));
-        }
-        b += _t(g, _dotLine);
-        idx++;
-      } catch (e) {
-        debugPrint('⚠️ Error printing grouped product: $e');
-      }
-    });
-    return b;
-  }
-
-  // ══════════════════════════════════════════════════════
-  //  ✅ الوصل النصي بنفس تصميم نافذة المعاينة
-  //  (نفس الترتيب والعناوين: ترويسة ← معلومات ← أصناف ← إجماليات ← تذييل)
-  // ══════════════════════════════════════════════════════
   static const _dash = '--------------------------------';
 
-  /// سطر بعمودين: نص يسار + مبلغ يمين
   static List<int> _lr(Generator g, String left, String right,
       {bool bold = false, bool big = false}) {
     final h = big ? PosTextSize.size2 : PosTextSize.size1;
@@ -618,10 +458,11 @@ class PrinterService {
     required double total,
     required double paid,
     required double prevDebt,
+    String language = 'ar',
   }) {
     List<int> b = [];
-    final date =
-    DateFormat('dd/MM/yyyy - HH:mm', 'en_US').format(DateTime.now());
+    final isArabic = language == 'ar';
+    final date = DateFormat('dd/MM/yyyy - HH:mm', 'en_US').format(DateTime.now());
     final id = _clean(order.id);
     final shortId = id.length > 6 ? id.substring(id.length - 6) : id;
     final name = _clean(customerName);
@@ -631,52 +472,58 @@ class PrinterService {
 
     b += g.reset();
 
-    // ── الترويسة ──
-    b += _t(
-      g,
-      'AL QANAA GROSSISTE',
-      styles: const PosStyles(
-          align: PosAlign.center, bold: true, height: PosTextSize.size2),
-    );
-    b += _t(g, 'Vente de produits alimentaires', styles: centerBold);
-    b += _t(g, _dash);
+    if (isArabic) {
+      b += _t(g, 'مستودع القناعة', styles: const PosStyles(align: PosAlign.center, bold: true, height: PosTextSize.size2));
+      b += _t(g, 'بيع المواد الغذائية بالجملة', styles: centerBold);
+      b += _t(g, _dash);
 
-    // ── معلومات الوصل والزبون ──
-    b += _t(g, 'Date   : $date');
-    b += _t(g, 'Order  : #$shortId');
-    b += _t(g, 'Client : ${name.isEmpty ? "-" : name}',
-        styles: const PosStyles(bold: true));
-    if (phone.isNotEmpty) b += _t(g, 'Tel    : $phone');
-    b += _t(g, _dash);
+      b += _t(g, 'التاريخ    : $date');
+      b += _t(g, 'رقم الطلب : #$shortId');
+      b += _t(g, 'اسم الزبون : ${name.isEmpty ? "-" : name}', styles: const PosStyles(bold: true));
+      if (phone.isNotEmpty) b += _t(g, 'الهاتف    : $phone');
+      b += _t(g, _dash);
+    } else {
+      b += _t(g, 'AL QANAA GROSSISTE', styles: const PosStyles(align: PosAlign.center, bold: true, height: PosTextSize.size2));
+      b += _t(g, 'Vente de produits alimentaires', styles: centerBold);
+      b += _t(g, _dash);
 
-    // ── الأصناف (مجمّعة حسب الاسم + النوع) ──
+      b += _t(g, 'Date   : $date');
+      b += _t(g, 'Order  : #$shortId');
+      b += _t(g, 'Client : ${name.isEmpty ? "-" : name}', styles: const PosStyles(bold: true));
+      if (phone.isNotEmpty) b += _t(g, 'Tel    : $phone');
+      b += _t(g, _dash);
+    }
+
     final Map<String, Map<String, dynamic>> grouped = {};
     for (final it in order.items) {
-      final rawName = it['productName']?.toString() ?? 'Produit';
+      final rawName = it['productName']?.toString() ?? (isArabic ? 'منتج' : 'Produit');
       final isCarton = it['isCarton'] == true;
       final isWeighed = it['isWeighed'] == true;
-      final key = '$rawName-$isCarton-$isWeighed';
       final price = (it['price'] as num? ?? 0).toDouble();
+      final unitsPerCarton = (it['unitsPerCarton'] as num? ?? 1).toInt();
+      final key = '$rawName-$isCarton-$isWeighed-$price-$unitsPerCarton';
       final qty = (it['quantity'] as num? ?? 0).toDouble();
       final flavor = _clean(it['flavor']);
 
+      final displayName = isArabic ? toArabicProductName(rawName) : _clean(rawName);
+
       if (grouped.containsKey(key)) {
         grouped[key]!['quantity'] = (grouped[key]!['quantity'] as double) + qty;
-        grouped[key]!['total'] =
-            (grouped[key]!['total'] as double) + (qty * price);
+        grouped[key]!['total'] = (grouped[key]!['total'] as double) + (qty * price);
         if (flavor.isNotEmpty) {
-          (grouped[key]!['flavors'] as List<String>)
-              .add('$flavor (${_fmtQty(qty, isWeighed: isWeighed)})');
+          (grouped[key]!['flavors'] as List<String>).add('$flavor (${_fmtQty(qty, isWeighed: isWeighed, isArabic: isArabic)})');
         }
       } else {
         grouped[key] = {
-          'productName': _clean(rawName),
+          'productName': displayName,
           'quantity': qty,
           'total': qty * price,
+          'price': price,
+          'unitsPerCarton': unitsPerCarton,
           'isCarton': isCarton,
           'isWeighed': isWeighed,
           'flavors': flavor.isNotEmpty
-              ? <String>['$flavor (${_fmtQty(qty, isWeighed: isWeighed)})']
+              ? <String>['$flavor (${_fmtQty(qty, isWeighed: isWeighed, isArabic: isArabic)})']
               : <String>[],
         };
       }
@@ -687,65 +534,119 @@ class PrinterService {
       final nm = data['productName'] as String;
       final qty = (data['quantity'] as num).toDouble();
       final totalItem = (data['total'] as num).toDouble();
+      final price = (data['price'] as num).toDouble();
+      final unitsPerCarton = (data['unitsPerCarton'] as num).toInt();
       final isCarton = data['isCarton'] == true;
       final isWeighed = data['isWeighed'] == true;
-      final type = isCarton ? 'Crt' : 'Unt';
+      final type = isWeighed
+          ? (isArabic ? 'كغ' : 'KG')
+          : (isCarton ? (isArabic ? 'كرتون' : 'Crt') : (isArabic ? 'حبة' : 'Unt'));
       final flavorsList = data['flavors'] as List<String>;
 
       b += _t(g, '$idx. $nm ($type)', styles: const PosStyles(bold: true, fontType: PosFontType.fontA));
-      b += g.row([
-        PosColumn(
-          text: _ascii('   Qte: ${_fmtQty(qty, isWeighed: isWeighed)}'),
-          width: 6,
-          styles: const PosStyles(align: PosAlign.left, fontType: PosFontType.fontA),
-        ),
-        PosColumn(
-          text: _ascii('${_money(totalItem)} DA'),
-          width: 6,
-          styles: const PosStyles(align: PosAlign.right, bold: true, fontType: PosFontType.fontA),
-        ),
-      ]);
-      if (flavorsList.isNotEmpty) {
-        b += _t(
-          g,
-          '   Aromes: ${flavorsList.join(", ")}',
-          styles: const PosStyles(fontType: PosFontType.fontB),
-        );
-        b += _t(g, '', styles: const PosStyles(fontType: PosFontType.fontA));
+      if (isArabic) {
+        b += g.row([
+          PosColumn(
+            text: _ascii('   الكمية: ${_fmtQty(qty, isWeighed: isWeighed, isArabic: true)}'),
+            width: 6,
+            styles: const PosStyles(align: PosAlign.left, fontType: PosFontType.fontA),
+          ),
+          PosColumn(
+            text: _ascii('${_money(totalItem)} دج'),
+            width: 6,
+            styles: const PosStyles(align: PosAlign.right, bold: true, fontType: PosFontType.fontA),
+          ),
+        ]);
+        if (isCarton && unitsPerCarton > 1) {
+          final piecePrice = price / unitsPerCarton;
+          b += _t(g, '   سعر الكرتون: ${_money(price)} دج | سعر الحبة: ${_money(piecePrice)} دج ($unitsPerCarton حبة)',
+              styles: const PosStyles(fontType: PosFontType.fontB));
+        }
+        if (flavorsList.isNotEmpty) {
+          b += _t(g, '   النكهات: ${flavorsList.join(", ")}', styles: const PosStyles(fontType: PosFontType.fontB));
+        }
+      } else {
+        b += g.row([
+          PosColumn(
+            text: _ascii('   Qte: ${_fmtQty(qty, isWeighed: isWeighed)}'),
+            width: 6,
+            styles: const PosStyles(align: PosAlign.left, fontType: PosFontType.fontA),
+          ),
+          PosColumn(
+            text: _ascii('${_money(totalItem)} DA'),
+            width: 6,
+            styles: const PosStyles(align: PosAlign.right, bold: true, fontType: PosFontType.fontA),
+          ),
+        ]);
+        if (isCarton && unitsPerCarton > 1) {
+          final piecePrice = price / unitsPerCarton;
+          b += _t(g, '   Prix Crt: ${_money(price)} DA | Prix Pce: ${_money(piecePrice)} DA ($unitsPerCarton pcs)',
+              styles: const PosStyles(fontType: PosFontType.fontB));
+        }
+        if (flavorsList.isNotEmpty) {
+          b += _t(g, '   Aromes: ${flavorsList.join(", ")}', styles: const PosStyles(fontType: PosFontType.fontB));
+        }
       }
+      b += _t(g, '', styles: const PosStyles(fontType: PosFontType.fontA));
       idx++;
     }
     b += _t(g, _dash);
 
     // ── الحسابات ──
-    b += _lr(g, 'TOTAL A PAYER :', '${_money(total)} DA',
-        bold: true, big: false);
-    b += _lr(g, 'Montant Verse :', '${_money(paid)} DA');
-    if (remaining > 0) {
-      b += _lr(g, 'Reste Facture :', '${_money(remaining)} DA', bold: true);
-    } else if (remaining < 0) {
-      final excess = -remaining;
-      if (prevDebt > 0) {
-        b += _lr(g, 'Deduite du Solde :', '${_money(excess > prevDebt ? prevDebt : excess)} DA', bold: true);
-      } else {
-        b += _lr(g, 'Rendu (Monnaie) :', '${_money(excess)} DA', bold: true);
+    if (isArabic) {
+      b += _lr(g, 'إجمالي الفاتورة :', '${_money(total)} دج', bold: true, big: false);
+      b += _lr(g, 'المبلغ المدفوع :', '${_money(paid)} دج');
+      if (remaining > 0) {
+        b += _lr(g, 'المتبقي من الفاتورة :', '${_money(remaining)} دج', bold: true);
+      } else if (remaining < 0) {
+        final excess = -remaining;
+        if (prevDebt > 0) {
+          b += _lr(g, 'مخصوم من الرصيد :', '${_money(excess > prevDebt ? prevDebt : excess)} دج', bold: true);
+        } else {
+          b += _lr(g, 'المسترجع (الباقي) :', '${_money(excess)} دج', bold: true);
+        }
       }
-    }
-    final newSolde = prevDebt + remaining;
-    if (prevDebt > 0 || newSolde > 0 || (newSolde < 0 && customerName.isNotEmpty)) {
-      b += _t(g, '================================');
-      b += _t(g, '  COMPTE CLIENT  ', styles: centerBold);
-      b += _lr(g, 'Ancien Solde :', '${_money(prevDebt)} DA');
-      b += _lr(g, 'NOUVEAU SOLDE :', '${_money(newSolde)} DA', bold: true);
-      b += _t(g, '================================');
+      final newSolde = prevDebt + remaining;
+      if (prevDebt > 0 || newSolde > 0 || (newSolde < 0 && customerName.isNotEmpty)) {
+        b += _t(g, '================================');
+        b += _t(g, '  حساب الزبون  ', styles: centerBold);
+        b += _lr(g, 'الرصيد السابق :', '${_money(prevDebt)} دج');
+        b += _lr(g, 'الرصيد الجديد :', '${_money(newSolde)} دج', bold: true);
+        b += _t(g, '================================');
+      } else {
+        b += _t(g, _dash);
+      }
+
+      b += _t(g, 'شكراً لثقتكم بنا', styles: centerBold);
+      b += _t(g, 'الهاتف: 0666629473', styles: const PosStyles(align: PosAlign.center));
     } else {
-      b += _t(g, _dash);
+      b += _lr(g, 'TOTAL A PAYER :', '${_money(total)} DA', bold: true, big: false);
+      b += _lr(g, 'Montant Verse :', '${_money(paid)} DA');
+      if (remaining > 0) {
+        b += _lr(g, 'Reste Facture :', '${_money(remaining)} DA', bold: true);
+      } else if (remaining < 0) {
+        final excess = -remaining;
+        if (prevDebt > 0) {
+          b += _lr(g, 'Deduite du Solde :', '${_money(excess > prevDebt ? prevDebt : excess)} DA', bold: true);
+        } else {
+          b += _lr(g, 'Rendu (Monnaie) :', '${_money(excess)} DA', bold: true);
+        }
+      }
+      final newSolde = prevDebt + remaining;
+      if (prevDebt > 0 || newSolde > 0 || (newSolde < 0 && customerName.isNotEmpty)) {
+        b += _t(g, '================================');
+        b += _t(g, '  COMPTE CLIENT  ', styles: centerBold);
+        b += _lr(g, 'Ancien Solde :', '${_money(prevDebt)} DA');
+        b += _lr(g, 'NOUVEAU SOLDE :', '${_money(newSolde)} DA', bold: true);
+        b += _t(g, '================================');
+      } else {
+        b += _t(g, _dash);
+      }
+
+      b += _t(g, 'Merci pour votre confiance !', styles: centerBold);
+      b += _t(g, 'Tel: 0666629473', styles: const PosStyles(align: PosAlign.center));
     }
 
-    // ── التذييل ──
-    b += _t(g, 'Merci pour votre confiance !', styles: centerBold);
-    b += _t(g, 'Tel: 0666629473',
-        styles: const PosStyles(align: PosAlign.center));
     b += g.feed(3);
     b += g.cut();
     return b;
@@ -763,102 +664,6 @@ class PrinterService {
     return t;
   }
 
-  // ── Total ──
-  static List<int> _buildTotal(Generator g, double total) {
-    List<int> b = [];
-    b += _t(g, _line1, styles: const PosStyles(align: PosAlign.center));
-    b += _t(
-      g,
-      'TOTAL A PAYER',
-      styles: const PosStyles(
-        align: PosAlign.center,
-        bold: true,
-      ),
-    );
-    b += _t(
-      g,
-      '${_money(total)} DA',
-      styles: const PosStyles(
-        align: PosAlign.center,
-        bold: true,
-        height: PosTextSize.size2,
-        width: PosTextSize.size2,
-      ),
-    );
-    b += _t(g, _line1, styles: const PosStyles(align: PosAlign.center));
-    return b;
-  }
-
-  // ── Debt info ──
-  static List<int> _buildDebtInfo(
-      Generator g,
-      double orderTotal,
-      double? amountPaid,
-      double? newBalance,
-      Order order,
-      double? customerDebtBalance,
-      ) {
-    List<int> b = [];
-    final paid = amountPaid ?? order.paidAmount;
-    final remaining = orderTotal - paid;
-    final prevDebt = customerDebtBalance ?? 0;
-
-    b += _t(g, _line2, styles: const PosStyles(align: PosAlign.center));
-    b += _t(
-      g,
-      'Total Facture : ${_money(orderTotal)} DA',
-      styles: const PosStyles(bold: true, height: PosTextSize.size2),
-    );
-    b += _t(g, 'Montant Verse : ${_money(paid)} DA', styles: _bigger);
-    if (remaining > 0) {
-      b += _t(
-        g,
-        'Reste Facture : ${_money(remaining)} DA',
-        styles: const PosStyles(bold: true, height: PosTextSize.size2),
-      );
-    } else if (remaining < 0) {
-      final excess = -remaining;
-      if (prevDebt > 0) {
-        b += _t(g, 'Deduite du Solde : ${_money(excess > prevDebt ? prevDebt : excess)} DA', styles: _bigger);
-      } else {
-        b += _t(g, 'Rendu (Monnaie) : ${_money(excess)} DA', styles: _bigger);
-      }
-    } else {
-      b += _t(g, 'Facture Payee (Solder)', styles: _bigger);
-    }
-    final totalDebt = prevDebt + remaining;
-    if (prevDebt > 0 || totalDebt > 0 || (totalDebt < 0 && customerDebtBalance != null)) {
-      b += _t(g, 'Ancien Solde  : ${_money(prevDebt)} DA', styles: _bigger);
-      b += _t(
-        g,
-        'NOUVEAU SOLDE : ${_money(totalDebt)} DA',
-        styles: const PosStyles(
-            bold: true, underline: true, height: PosTextSize.size2),
-      );
-    }
-    return b;
-  }
-
-  // ── Footer ──
-  static List<int> _buildFooter(Generator g) {
-    List<int> b = [];
-    b += g.feed(1);
-    b += _t(
-      g,
-      'Merci pour votre confiance !',
-      styles: const PosStyles(
-          align: PosAlign.center, bold: true, height: PosTextSize.size2),
-    );
-    b += _t(
-      g,
-      'Tel: 0666629473',
-      styles: const PosStyles(align: PosAlign.center, height: PosTextSize.size2),
-    );
-    b += g.feed(3);
-    b += g.cut();
-    return b;
-  }
-
   // ══════════════════════════════════════════════════════
   //  ✅ Main print function
   // ══════════════════════════════════════════════════════
@@ -874,7 +679,6 @@ class PrinterService {
 
     // 1. إذا كان التطبيق يعمل على نظام الحاسوب (Windows/macOS/Linux)
     if (isDesktop) {
-      // ✅ نفس تصميم المعاينة (صورة داخل PDF)، وإن فشل الرسم نرجع للطريقة القديمة
       RenderedReceipt? rendered;
       try {
         rendered = await ReceiptRenderer.buildPng(
@@ -899,12 +703,12 @@ class PrinterService {
         customerPhone,
         amountPaid,
         customerDebtBalance,
+        language: language,
       );
     }
 
     // 2. إذا كان على الهاتف المحمول (Android/iOS) عبر طابعة البلوتوث
     try {
-      // ✅ إن كان الاتصال مقطوعاً (مثلاً بعد فترة خمول) نعيد الاتصال تلقائياً
       if (!await ensureConnected()) {
         debugPrint('⚠️ No connection (reconnect failed)');
         lastError ??= 'الطابعة غير متصلة.';
@@ -918,7 +722,6 @@ class PrinterService {
       List<int> bytes = [];
       bool asImage = false;
       try {
-        // ✅ للغة العربية أو عند تفعيل طباعة الصورة: نستخدم ReceiptRenderer.buildRaster
         if (language == 'ar' || useImageReceipt) {
           final raster = await ReceiptRenderer.buildRaster(
             order: order,
@@ -938,7 +741,6 @@ class PrinterService {
       }
 
       if (!asImage) {
-        // ✅ الوصل النصي بنفس ترتيب وتصميم المعاينة
         bytes += _buildPreviewStyleReceipt(
           g: g,
           order: order,
@@ -947,6 +749,7 @@ class PrinterService {
           total: orderTotal,
           paid: amountPaid ?? order.paidAmount,
           prevDebt: customerDebtBalance ?? 0,
+          language: language,
         );
       }
 
@@ -997,17 +800,19 @@ class PrinterService {
   }
 
   // ══════════════════════════════════════════════════════
-  //  🖥️ دالة الطباعة للحاسوب (LTR بالفرنسية عبر PDF و USB)
+  //  🖥️ دالة الطباعة للحاسوب
   // ══════════════════════════════════════════════════════
   static Future<bool> _printDesktop(
       Order order,
       String name,
       String phone,
       double? amountPaid,
-      double? customerDebtBalance,
-      ) async {
+      double? customerDebtBalance, {
+      String language = 'ar',
+      }) async {
     try {
       final pdf = pw.Document();
+      final isArabic = language == 'ar';
       final dateStr = DateFormat('dd/MM/yyyy HH:mm').format(DateTime.now());
       final total = _calcTotal(order);
       final paid = amountPaid ?? order.paidAmount;
@@ -1019,18 +824,18 @@ class PrinterService {
           pageFormat: const PdfPageFormat(
             80 * PdfPageFormat.mm,
             double.infinity,
-            marginAll: 1.5 * PdfPageFormat.mm, // هوامش ضيقة جداً لتفادي القص من اليمين واليسار
+            marginAll: 1.5 * PdfPageFormat.mm,
           ),
           build: (pw.Context context) {
             return pw.Directionality(
-              textDirection: pw.TextDirection.ltr, // اتجاه من اليسار لليمين
+              textDirection: isArabic ? pw.TextDirection.rtl : pw.TextDirection.ltr,
               child: pw.Column(
                 crossAxisAlignment: pw.CrossAxisAlignment.start,
                 children: [
-                  // ── Header (بدون لوغو وأسود فاقع للطباعة الحرارية) ──
+                  // ── Header ──
                   pw.Center(
                     child: pw.Text(
-                      'AL QANAA GROSSISTE',
+                      isArabic ? 'مستودع القناعة' : 'AL QANAA GROSSISTE',
                       style: pw.TextStyle(
                         fontWeight: pw.FontWeight.bold,
                         fontSize: 14,
@@ -1040,7 +845,7 @@ class PrinterService {
                   ),
                   pw.Center(
                     child: pw.Text(
-                      'Vente de produits alimentaires',
+                      isArabic ? 'بيع المواد الغذائية بالجملة' : 'Vente de produits alimentaires',
                       style: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold, color: PdfColors.black),
                     ),
                   ),
@@ -1048,22 +853,30 @@ class PrinterService {
                   pw.Divider(borderStyle: pw.BorderStyle.dashed),
 
                   // ── Infos ──
-                  pw.Text('Date   : $dateStr',
-                      style: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold, color: PdfColors.black)),
                   pw.Text(
-                    'Order  : #${order.id.length > 6 ? order.id.substring(order.id.length - 6) : order.id}',
+                    isArabic ? 'التاريخ    : ${_bidiLtr(dateStr)}' : 'Date   : $dateStr',
                     style: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold, color: PdfColors.black),
                   ),
                   pw.Text(
-                    'Client : ${name.isEmpty ? "-" : _clean(name)}',
+                    isArabic
+                        ? 'رقم الطلب : ${_bidiLtr('#${order.id.length > 6 ? order.id.substring(order.id.length - 6) : order.id}')}'
+                        : 'Order  : #${order.id.length > 6 ? order.id.substring(order.id.length - 6) : order.id}',
+                    style: pw.TextStyle(fontSize: 8, fontWeight: pw.FontWeight.bold, color: PdfColors.black),
+                  ),
+                  pw.Text(
+                    isArabic
+                        ? 'اسم الزبون : ${name.isEmpty ? "-" : name}'
+                        : 'Client : ${name.isEmpty ? "-" : _clean(name)}',
                     style: pw.TextStyle(
                       fontWeight: pw.FontWeight.bold,
                       fontSize: 9,
                     ),
                   ),
                   if (phone.isNotEmpty)
-                    pw.Text('Tel    : $phone',
-                        style: const pw.TextStyle(fontSize: 8)),
+                    pw.Text(
+                      isArabic ? 'الهاتف    : ${_bidiLtr(phone)}' : 'Tel    : $phone',
+                      style: const pw.TextStyle(fontSize: 8),
+                    ),
 
                   pw.Divider(borderStyle: pw.BorderStyle.dashed),
 
@@ -1071,12 +884,15 @@ class PrinterService {
                   ...(() {
                     final Map<String, Map<String, dynamic>> grouped = {};
                     for (final it in order.items) {
-                      final pName = _clean(it['productName'] ?? 'Produit');
+                      final rawName = it['productName']?.toString() ?? (isArabic ? 'منتج' : 'Produit');
                       final isCarton = it['isCarton'] == true;
                       final isWeighed = it['isWeighed'] == true;
-                      final key = '$pName-$isCarton-$isWeighed';
                       final price = (it['price'] as num? ?? 0).toDouble();
+                      final unitsPerCarton = (it['unitsPerCarton'] as num? ?? 1).toInt();
+                      final key = '$rawName-$isCarton-$isWeighed-$price-$unitsPerCarton';
                       final qty = (it['quantity'] as num? ?? 0).toDouble();
+
+                      final displayName = isArabic ? toArabicProductName(rawName) : _clean(rawName);
 
                       if (grouped.containsKey(key)) {
                         grouped[key]!['quantity'] = (grouped[key]!['quantity'] as double) + qty;
@@ -1084,18 +900,20 @@ class PrinterService {
                         final flavor = it['flavor']?.toString() ?? '';
                         if (flavor.isNotEmpty) {
                           final flavors = grouped[key]!['flavors'] as List<String>;
-                          flavors.add('$flavor (${_fmtQty(qty, isWeighed: isWeighed)})');
+                          flavors.add('$flavor (${_fmtQty(qty, isWeighed: isWeighed, isArabic: isArabic)})');
                         }
                       } else {
                         final flavor = it['flavor']?.toString() ?? '';
                         grouped[key] = {
-                          'productName': pName,
+                          'productName': displayName,
                           'quantity': qty,
                           'total': qty * price,
+                          'price': price,
+                          'unitsPerCarton': unitsPerCarton,
                           'isCarton': isCarton,
                           'isWeighed': isWeighed,
                           'flavors': flavor.isNotEmpty
-                              ? ['$flavor (${_fmtQty(qty, isWeighed: isWeighed)})']
+                              ? ['$flavor (${_fmtQty(qty, isWeighed: isWeighed, isArabic: isArabic)})']
                               : <String>[],
                         };
                       }
@@ -1103,14 +921,20 @@ class PrinterService {
 
                     int idx = 1;
                     return grouped.values.map((data) {
-                      final name = data['productName'] as String;
+                      final pName = data['productName'] as String;
                       final qty = data['quantity'] as double;
                       final totalItem = data['total'] as double;
+                      final price = data['price'] as double;
+                      final unitsPerCarton = data['unitsPerCarton'] as int;
                       final isCarton = data['isCarton'] == true;
                       final isWeighed = data['isWeighed'] == true;
-                      final type = isCarton ? 'Crt' : 'Unt';
+                      final type = isWeighed
+                          ? (isArabic ? 'كغ' : 'KG')
+                          : (isCarton ? (isArabic ? 'كرتون' : 'Crt') : (isArabic ? 'حبة' : 'Unt'));
                       final flavorsList = data['flavors'] as List<String>;
                       final currentIdx = idx++;
+
+                      final piecePrice = (isCarton && unitsPerCarton > 1) ? price / unitsPerCarton : 0.0;
 
                       return pw.Padding(
                         padding: const pw.EdgeInsets.symmetric(vertical: 2),
@@ -1118,7 +942,7 @@ class PrinterService {
                           crossAxisAlignment: pw.CrossAxisAlignment.start,
                           children: [
                             pw.Text(
-                              '$currentIdx. $name ($type)',
+                              isArabic ? '${_bidiLtr("$currentIdx.")} $pName ($type)' : '$currentIdx. $pName ($type)',
                               style: pw.TextStyle(
                                 fontWeight: pw.FontWeight.bold,
                                 fontSize: 9.5,
@@ -1128,14 +952,16 @@ class PrinterService {
                               mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
                               children: [
                                 pw.Text(
-                                  '   Qte: ${_fmtQty(qty, isWeighed: isWeighed)}',
+                                  isArabic
+                                      ? '   الكمية: ${_fmtQty(qty, isWeighed: isWeighed, isArabic: true)}'
+                                      : '   Qte: ${_fmtQty(qty, isWeighed: isWeighed)}',
                                   style: pw.TextStyle(
                                     fontWeight: pw.FontWeight.bold,
                                     fontSize: 9.5,
                                   ),
                                 ),
                                 pw.Text(
-                                  '${_money(totalItem)} DA',
+                                  isArabic ? '${_money(totalItem)} دج' : '${_money(totalItem)} DA',
                                   style: pw.TextStyle(
                                     fontWeight: pw.FontWeight.bold,
                                     fontSize: 9.5,
@@ -1143,9 +969,18 @@ class PrinterService {
                                 ),
                               ],
                             ),
+                            if (isCarton && unitsPerCarton > 1)
+                              pw.Text(
+                                isArabic
+                                    ? '   سعر الكرتون: ${_money(price)} دج  •  سعر الحبة: ${_money(piecePrice)} دج (${_bidiLtr(unitsPerCarton)} حبة)'
+                                    : '   Prix Crt: ${_money(price)} DA  •  Prix Pce: ${_money(piecePrice)} DA ($unitsPerCarton pcs)',
+                                style: const pw.TextStyle(fontSize: 8.5),
+                              ),
                             if (flavorsList.isNotEmpty)
                               pw.Text(
-                                '   Aromes: ${flavorsList.join(", ")}',
+                                isArabic
+                                    ? '   النكهات: ${flavorsList.join(", ")}'
+                                    : '   Aromes: ${flavorsList.join(", ")}',
                                 style: const pw.TextStyle(fontSize: 8.5),
                               ),
                           ],
@@ -1161,14 +996,14 @@ class PrinterService {
                     mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
                     children: [
                       pw.Text(
-                        'TOTAL A PAYER :',
+                        isArabic ? 'إجمالي الفاتورة :' : 'TOTAL A PAYER :',
                         style: pw.TextStyle(
                           fontWeight: pw.FontWeight.bold,
                           fontSize: 10,
                         ),
                       ),
                       pw.Text(
-                        '${_money(total)} DA',
+                        isArabic ? '${_money(total)} دج' : '${_money(total)} DA',
                         style: pw.TextStyle(
                           fontWeight: pw.FontWeight.bold,
                           fontSize: 11,
@@ -1180,9 +1015,9 @@ class PrinterService {
                   pw.Row(
                     mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
                     children: [
-                      pw.Text('Montant Verse :',
+                      pw.Text(isArabic ? 'المبلغ المدفوع :' : 'Montant Verse :',
                           style: const pw.TextStyle(fontSize: 8)),
-                      pw.Text('${_money(paid)} DA',
+                      pw.Text(isArabic ? '${_money(paid)} دج' : '${_money(paid)} DA',
                           style: const pw.TextStyle(fontSize: 8)),
                     ],
                   ),
@@ -1191,14 +1026,14 @@ class PrinterService {
                       mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
                       children: [
                         pw.Text(
-                          'Reste Facture :',
+                          isArabic ? 'المتبقي من الفاتورة :' : 'Reste Facture :',
                           style: pw.TextStyle(
                             fontWeight: pw.FontWeight.bold,
                             fontSize: 9,
                           ),
                         ),
                         pw.Text(
-                          '${_money(remaining)} DA',
+                          isArabic ? '${_money(remaining)} دج' : '${_money(remaining)} DA',
                           style: pw.TextStyle(
                             fontWeight: pw.FontWeight.bold,
                             fontSize: 9,
@@ -1211,14 +1046,16 @@ class PrinterService {
                       mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
                       children: [
                         pw.Text(
-                          prevDebt > 0 ? 'Deduite du Solde :' : 'Rendu (Monnaie) :',
+                          isArabic
+                              ? (prevDebt > 0 ? 'مخصوم من الرصيد :' : 'المسترجع (الباقي) :')
+                              : (prevDebt > 0 ? 'Deduite du Solde :' : 'Rendu (Monnaie) :'),
                           style: pw.TextStyle(
                             fontWeight: pw.FontWeight.bold,
                             fontSize: 9,
                           ),
                         ),
                         pw.Text(
-                          '${_money(-remaining)} DA',
+                          isArabic ? '${_money(-remaining)} دج' : '${_money(-remaining)} DA',
                           style: pw.TextStyle(
                             fontWeight: pw.FontWeight.bold,
                             fontSize: 9,
@@ -1231,9 +1068,9 @@ class PrinterService {
                     pw.Row(
                       mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
                       children: [
-                        pw.Text('Ancien Solde  :',
+                        pw.Text(isArabic ? 'الرصيد السابق :' : 'Ancien Solde  :',
                             style: const pw.TextStyle(fontSize: 8)),
-                        pw.Text('${_money(prevDebt)} DA',
+                        pw.Text(isArabic ? '${_money(prevDebt)} دج' : '${_money(prevDebt)} DA',
                             style: const pw.TextStyle(fontSize: 8)),
                       ],
                     ),
@@ -1241,14 +1078,14 @@ class PrinterService {
                       mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
                       children: [
                         pw.Text(
-                          'NOUVEAU SOLDE :',
+                          isArabic ? 'الرصيد الجديد :' : 'NOUVEAU SOLDE :',
                           style: pw.TextStyle(
                             fontWeight: pw.FontWeight.bold,
                             fontSize: 9,
                           ),
                         ),
                         pw.Text(
-                          '${_money(prevDebt + remaining)} DA',
+                          isArabic ? '${_money(prevDebt + remaining)} دج' : '${_money(prevDebt + remaining)} DA',
                           style: pw.TextStyle(
                             fontWeight: pw.FontWeight.bold,
                             fontSize: 9,
@@ -1263,13 +1100,13 @@ class PrinterService {
                   // ── Footer ──
                   pw.Center(
                     child: pw.Text(
-                      'Merci pour votre confiance !',
+                      isArabic ? 'شكراً لثقتكم بنا' : 'Merci pour votre confiance !',
                       style: const pw.TextStyle(fontSize: 8),
                     ),
                   ),
                   pw.Center(
                     child: pw.Text(
-                      'Tel: 0666629473',
+                      isArabic ? 'الهاتف: ${_bidiLtr("0666629473")}' : 'Tel: 0666629473',
                       style: const pw.TextStyle(fontSize: 8),
                     ),
                   ),
@@ -1280,8 +1117,6 @@ class PrinterService {
         ),
       );
 
-      // إرسال الطباعة إلى طابعة النظام الافتراضية
-      // ✅ إصلاح 1: نرجع نتيجة نافذة الطباعة الحقيقية (false عند الإلغاء) بدل true دائماً
       final printed = await Printing.layoutPdf(
         onLayout: (PdfPageFormat format) async => pdf.save(),
         name:
