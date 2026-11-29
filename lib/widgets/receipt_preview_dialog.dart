@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart' hide TextDirection;
+import 'package:shared_preferences/shared_preferences.dart';
 import '../models/models.dart';
 import '../services/printer_service.dart';
 
@@ -29,7 +30,6 @@ class ReceiptPreviewDialog extends StatefulWidget {
       }) {
     return showDialog<bool>(
       context: context,
-      // ✅ إصلاح 5: لا تُغلق النافذة بلمسة خارجها (كانت تُرجع null أثناء الطباعة فيُعتبر الطلب ملغى)
       barrierDismissible: false,
       builder: (ctx) => ReceiptPreviewDialog(
         order: order,
@@ -47,6 +47,29 @@ class ReceiptPreviewDialog extends StatefulWidget {
 
 class _ReceiptPreviewDialogState extends State<ReceiptPreviewDialog> {
   bool _isPrinting = false;
+  String _selectedLanguage = 'ar';
+
+  @override
+  void initState() {
+    super.initState();
+    _loadLanguagePreference();
+  }
+
+  Future<void> _loadLanguagePreference() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final lang = prefs.getString('receipt_language') ?? 'ar';
+      if (mounted) setState(() => _selectedLanguage = lang);
+    } catch (_) {}
+  }
+
+  Future<void> _setLanguage(String lang) async {
+    setState(() => _selectedLanguage = lang);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('receipt_language', lang);
+    } catch (_) {}
+  }
 
   String _money(num value) {
     final isNeg = value < 0;
@@ -66,14 +89,18 @@ class _ReceiptPreviewDialogState extends State<ReceiptPreviewDialog> {
     return (isNeg ? '-' : '') + buf.toString();
   }
 
-  String _fmtQty(num qty, {bool isWeighed = false}) {
+  String _fmtQty(num qty, {bool isWeighed = false, bool isArabic = false}) {
     final d = qty.toDouble();
+    String s;
     if (d == d.roundToDouble()) {
-      final s = d.toInt().toString();
-      return isWeighed ? '$s KG' : s;
+      s = d.toInt().toString();
+    } else {
+      s = d.toStringAsFixed(2).replaceAll(RegExp(r'0+$'), '').replaceAll(RegExp(r'\.$'), '');
     }
-    final s = d.toStringAsFixed(2).replaceAll(RegExp(r'0+$'), '').replaceAll(RegExp(r'\.$'), '');
-    return isWeighed ? '$s KG' : s;
+    if (isWeighed) {
+      return isArabic ? '$s كغ' : '$s KG';
+    }
+    return s;
   }
 
   Future<void> _handlePrint() async {
@@ -86,6 +113,7 @@ class _ReceiptPreviewDialogState extends State<ReceiptPreviewDialog> {
         customerPhone: widget.customerPhone,
         amountPaid: widget.amountPaid,
         customerDebtBalance: widget.customerDebtBalance,
+        language: _selectedLanguage,
       );
 
       if (!mounted) return;
@@ -101,7 +129,6 @@ class _ReceiptPreviewDialogState extends State<ReceiptPreviewDialog> {
         );
         Navigator.of(context).pop(true);
       } else {
-        // فشلت الطباعة — نسأل المستخدم هل يريد حفظ الطلب بدون طباعة؟
         final saveAnyway = await showDialog<bool>(
           context: context,
           builder: (ctx) => AlertDialog(
@@ -151,6 +178,7 @@ class _ReceiptPreviewDialogState extends State<ReceiptPreviewDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final isArabic = _selectedLanguage == 'ar';
     final dateStr = DateFormat('dd/MM/yyyy - HH:mm').format(DateTime.now());
     final total = widget.order.total > 0
         ? widget.order.total
@@ -171,21 +199,74 @@ class _ReceiptPreviewDialogState extends State<ReceiptPreviewDialog> {
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
       child: Container(
-        constraints: const BoxConstraints(maxWidth: 420),
+        constraints: const BoxConstraints(maxWidth: 440),
         padding: const EdgeInsets.all(20),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            // رأس النافذة
+            // رأس النافذة + تبديل اللغة
             Row(
               children: [
                 const Icon(Icons.receipt_long_rounded, color: Colors.blueAccent),
                 const SizedBox(width: 8),
                 const Text(
-                  'معاينة الوصل الحراري',
+                  'معاينة الوصل',
                   style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
                 ),
                 const Spacer(),
+                // تبديل لغة الوصل (العربية / الفرنسية)
+                Container(
+                  height: 32,
+                  padding: const EdgeInsets.all(2),
+                  decoration: BoxDecoration(
+                    color: Colors.grey.shade200,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      InkWell(
+                        onTap: _isPrinting ? null : () => _setLanguage('ar'),
+                        borderRadius: BorderRadius.circular(6),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: isArabic ? const Color(0xFF2E7D32) : Colors.transparent,
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            'العربية',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.bold,
+                              color: isArabic ? Colors.white : Colors.black87,
+                            ),
+                          ),
+                        ),
+                      ),
+                      InkWell(
+                        onTap: _isPrinting ? null : () => _setLanguage('fr'),
+                        borderRadius: BorderRadius.circular(6),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: !isArabic ? const Color(0xFF2E7D32) : Colors.transparent,
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            'Français',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.bold,
+                              color: !isArabic ? Colors.white : Colors.black87,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 4),
                 IconButton(
                   icon: const Icon(Icons.close),
                   onPressed: _isPrinting
@@ -197,7 +278,7 @@ class _ReceiptPreviewDialogState extends State<ReceiptPreviewDialog> {
             const Divider(),
             const SizedBox(height: 8),
 
-            // محاكاة الورقة الحرارية المطبوعة (LTR بالفرنسية)
+            // محاكاة الورقة الحرارية المطبوعة
             Flexible(
               child: SingleChildScrollView(
                 child: Container(
@@ -216,25 +297,25 @@ class _ReceiptPreviewDialogState extends State<ReceiptPreviewDialog> {
                     ],
                   ),
                   child: Directionality(
-                    textDirection: TextDirection.ltr, // اتجاه LTR
+                    textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        // العنوان (بدون لوغو وأسود فاقع للوضوح)
-                        const Center(
+                        // العنوان
+                        Center(
                           child: Text(
-                            'AL QANAA GROSSISTE',
-                            style: TextStyle(
+                            isArabic ? 'مستودع القناعة' : 'AL QANAA GROSSISTE',
+                            style: const TextStyle(
                               fontWeight: FontWeight.bold,
                               fontSize: 15,
                               color: Colors.black,
                             ),
                           ),
                         ),
-                        const Center(
+                        Center(
                           child: Text(
-                            'Vente de produits alimentaires',
-                            style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.black),
+                            isArabic ? 'بيع المواد الغذائية بالجملة' : 'Vente de produits alimentaires',
+                            style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.black),
                           ),
                         ),
                         const SizedBox(height: 6),
@@ -246,19 +327,21 @@ class _ReceiptPreviewDialogState extends State<ReceiptPreviewDialog> {
                         ),
 
                         // معلومات الوصل والزبون
-                        Text('Date   : $dateStr',
+                        Text(isArabic ? 'التاريخ    : $dateStr' : 'Date   : $dateStr',
                             style: const TextStyle(fontSize: 11)),
-                        Text('Order  : #$shortId',
+                        Text(isArabic ? 'رقم الطلب : #$shortId' : 'Order  : #$shortId',
                             style: const TextStyle(fontSize: 11)),
                         Text(
-                          'Client : ${widget.customerName.isEmpty ? "-" : widget.customerName}',
+                          isArabic
+                              ? 'اسم الزبون : ${widget.customerName.isEmpty ? "-" : widget.customerName}'
+                              : 'Client : ${widget.customerName.isEmpty ? "-" : widget.customerName}',
                           style: const TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.bold,
                           ),
                         ),
                         if (widget.customerPhone.isNotEmpty)
-                          Text('Tel    : ${widget.customerPhone}',
+                          Text(isArabic ? 'الهاتف    : ${widget.customerPhone}' : 'Tel    : ${widget.customerPhone}',
                               style: const TextStyle(fontSize: 11)),
 
                         const SizedBox(height: 6),
@@ -269,36 +352,38 @@ class _ReceiptPreviewDialogState extends State<ReceiptPreviewDialog> {
                           ),
                         ),
 
-                        // قائمة المنتجات (مجمعة تماماً كالطباعة الفعلية)
+                        // قائمة المنتجات (مجمعة)
                         Builder(
                           builder: (context) {
                             final Map<String, Map<String, dynamic>> grouped = {};
                             for (final it in widget.order.items) {
-                              final name = it['productName']?.toString() ?? 'Produit';
+                              final name = it['productName']?.toString() ?? (isArabic ? 'منتج' : 'Produit');
                               final isCarton = it['isCarton'] == true;
                               final isWeighed = it['isWeighed'] == true;
-                              final key = '$name-$isCarton-$isWeighed';
                               final price = (it['price'] as num? ?? 0).toDouble();
+                              final unitsPerCarton = (it['unitsPerCarton'] as num? ?? 1).toInt();
+                              final key = '$name-$isCarton-$isWeighed-$price-$unitsPerCarton';
                               final qty = (it['quantity'] as num? ?? 0).toDouble();
+                              final flavor = it['flavor']?.toString() ?? '';
 
                               if (grouped.containsKey(key)) {
                                 grouped[key]!['quantity'] = (grouped[key]!['quantity'] as double) + qty;
                                 grouped[key]!['total'] = (grouped[key]!['total'] as double) + (qty * price);
-                                final flavor = it['flavor']?.toString() ?? '';
                                 if (flavor.isNotEmpty) {
                                   final flavors = grouped[key]!['flavors'] as List<String>;
-                                  flavors.add('$flavor (${_fmtQty(qty, isWeighed: isWeighed)})');
+                                  flavors.add('$flavor (${_fmtQty(qty, isWeighed: isWeighed, isArabic: isArabic)})');
                                 }
                               } else {
-                                final flavor = it['flavor']?.toString() ?? '';
                                 grouped[key] = {
                                   'productName': name,
                                   'quantity': qty,
                                   'total': qty * price,
+                                  'price': price,
+                                  'unitsPerCarton': unitsPerCarton,
                                   'isCarton': isCarton,
                                   'isWeighed': isWeighed,
                                   'flavors': flavor.isNotEmpty
-                                      ? ['$flavor (${_fmtQty(qty, isWeighed: isWeighed)})']
+                                      ? ['$flavor (${_fmtQty(qty, isWeighed: isWeighed, isArabic: isArabic)})']
                                       : <String>[],
                                 };
                               }
@@ -313,11 +398,18 @@ class _ReceiptPreviewDialogState extends State<ReceiptPreviewDialog> {
                                 final data = entry.value;
                                 final name = data['productName'] as String;
                                 final qty = data['quantity'] as double;
-                                final total = data['total'] as double;
+                                final totalItem = data['total'] as double;
+                                final price = data['price'] as double;
+                                final unitsPerCarton = data['unitsPerCarton'] as int;
                                 final isCarton = data['isCarton'] == true;
                                 final isWeighed = data['isWeighed'] == true;
-                                final type = isCarton ? 'Crt' : 'Unt';
                                 final flavorsList = data['flavors'] as List<String>;
+
+                                final typeLabel = isWeighed
+                                    ? (isArabic ? 'كغ' : 'KG')
+                                    : (isCarton ? (isArabic ? 'كرتون' : 'Crt') : (isArabic ? 'حبة' : 'Unt'));
+
+                                final piecePrice = (isCarton && unitsPerCarton > 1) ? price / unitsPerCarton : 0.0;
 
                                 return Padding(
                                   padding: const EdgeInsets.symmetric(vertical: 2),
@@ -325,7 +417,7 @@ class _ReceiptPreviewDialogState extends State<ReceiptPreviewDialog> {
                                     crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
                                       Text(
-                                        '$idx. $name ($type)',
+                                        '$idx. $name ($typeLabel)',
                                         style: const TextStyle(
                                           fontWeight: FontWeight.w600,
                                           fontSize: 11.5,
@@ -338,14 +430,18 @@ class _ReceiptPreviewDialogState extends State<ReceiptPreviewDialog> {
                                         MainAxisAlignment.spaceBetween,
                                         children: [
                                           Text(
-                                            '   Qte: ${_fmtQty(qty, isWeighed: isWeighed)}',
+                                            isArabic
+                                                ? '   الكمية: ${_fmtQty(qty, isWeighed: isWeighed, isArabic: true)}'
+                                                : '   Qte: ${_fmtQty(qty, isWeighed: isWeighed)}',
                                             style: const TextStyle(
                                               fontSize: 10.5,
                                               color: Colors.black,
                                             ),
                                           ),
                                           Text(
-                                            '${_money(total)} DA',
+                                            isArabic
+                                                ? '${_money(totalItem)} دج'
+                                                : '${_money(totalItem)} DA',
                                             style: const TextStyle(
                                               fontWeight: FontWeight.bold,
                                               fontSize: 11.5,
@@ -354,11 +450,35 @@ class _ReceiptPreviewDialogState extends State<ReceiptPreviewDialog> {
                                           ),
                                         ],
                                       ),
+                                      if (isCarton && unitsPerCarton > 1)
+                                        Padding(
+                                          padding: EdgeInsets.only(
+                                            right: isArabic ? 12 : 0,
+                                            left: isArabic ? 0 : 12,
+                                            top: 1,
+                                          ),
+                                          child: Text(
+                                            isArabic
+                                                ? '   سعر الكرتون: ${_money(price)} دج  •  سعر الحبة: ${_money(piecePrice)} دج ($unitsPerCarton حبة)'
+                                                : '   Prix Crt: ${_money(price)} DA  •  Prix Pce: ${_money(piecePrice)} DA ($unitsPerCarton pcs)',
+                                            style: const TextStyle(
+                                              fontSize: 9.5,
+                                              color: Colors.black,
+                                              fontStyle: FontStyle.italic,
+                                            ),
+                                          ),
+                                        ),
                                       if (flavorsList.isNotEmpty)
                                         Padding(
-                                          padding: const EdgeInsets.only(left: 12, top: 1),
+                                          padding: EdgeInsets.only(
+                                            right: isArabic ? 12 : 0,
+                                            left: isArabic ? 0 : 12,
+                                            top: 1,
+                                          ),
                                           child: Text(
-                                            '   Aromes: ${flavorsList.join(", ")}',
+                                            isArabic
+                                                ? '   النكهات: ${flavorsList.join(", ")}'
+                                                : '   Aromes: ${flavorsList.join(", ")}',
                                             style: const TextStyle(
                                               fontSize: 9.5,
                                               color: Colors.black,
@@ -382,7 +502,7 @@ class _ReceiptPreviewDialogState extends State<ReceiptPreviewDialog> {
                           ),
                         ),
 
-                        // الحسابات والإجماليات (أسود وأبيض فقط - خطوط بارزة وواضحة جداً)
+                        // الحسابات والإجماليات
                         Container(
                           padding: const EdgeInsets.all(9),
                           decoration: BoxDecoration(
@@ -396,9 +516,9 @@ class _ReceiptPreviewDialogState extends State<ReceiptPreviewDialog> {
                                 mainAxisAlignment:
                                 MainAxisAlignment.spaceBetween,
                                 children: [
-                                  const Text(
-                                    'TOTAL A PAYER :',
-                                    style: TextStyle(
+                                  Text(
+                                    isArabic ? 'إجمالي الفاتورة :' : 'TOTAL A PAYER :',
+                                    style: const TextStyle(
                                       fontWeight: FontWeight.w900,
                                       fontSize: 11.5,
                                       color: Colors.black,
@@ -406,7 +526,7 @@ class _ReceiptPreviewDialogState extends State<ReceiptPreviewDialog> {
                                     ),
                                   ),
                                   Text(
-                                    '${_money(total)} DA',
+                                    isArabic ? '${_money(total)} دج' : '${_money(total)} DA',
                                     style: const TextStyle(
                                       fontWeight: FontWeight.w900,
                                       fontSize: 11.5,
@@ -420,9 +540,9 @@ class _ReceiptPreviewDialogState extends State<ReceiptPreviewDialog> {
                                 mainAxisAlignment:
                                 MainAxisAlignment.spaceBetween,
                                 children: [
-                                  const Text('Montant Verse :',
-                                      style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: Colors.black)),
-                                  Text('${_money(paid)} DA',
+                                  Text(isArabic ? 'المبلغ المدفوع :' : 'Montant Verse :',
+                                      style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: Colors.black)),
+                                  Text(isArabic ? '${_money(paid)} دج' : '${_money(paid)} DA',
                                       style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: Colors.black)),
                                 ],
                               ),
@@ -432,16 +552,16 @@ class _ReceiptPreviewDialogState extends State<ReceiptPreviewDialog> {
                                   mainAxisAlignment:
                                   MainAxisAlignment.spaceBetween,
                                   children: [
-                                    const Text(
-                                      'Reste Facture :',
-                                      style: TextStyle(
+                                    Text(
+                                      isArabic ? 'المتبقي من الفاتورة :' : 'Reste Facture :',
+                                      style: const TextStyle(
                                         fontWeight: FontWeight.w900,
                                         fontSize: 12,
                                         color: Colors.black,
                                       ),
                                     ),
                                     Text(
-                                      '${_money(remaining)} DA',
+                                      isArabic ? '${_money(remaining)} دج' : '${_money(remaining)} DA',
                                       style: const TextStyle(
                                         fontWeight: FontWeight.w900,
                                         fontSize: 13,
@@ -457,7 +577,9 @@ class _ReceiptPreviewDialogState extends State<ReceiptPreviewDialog> {
                                   MainAxisAlignment.spaceBetween,
                                   children: [
                                     Text(
-                                      prevDebt > 0 ? 'Déduit du solde :' : 'Rendu (Monnaie) :',
+                                      isArabic
+                                          ? (prevDebt > 0 ? 'مخصوم من الرصيد :' : 'المسترجع (الباقي) :')
+                                          : (prevDebt > 0 ? 'Déduit du solde :' : 'Rendu (Monnaie) :'),
                                       style: const TextStyle(
                                         fontWeight: FontWeight.w900,
                                         fontSize: 12,
@@ -465,7 +587,7 @@ class _ReceiptPreviewDialogState extends State<ReceiptPreviewDialog> {
                                       ),
                                     ),
                                     Text(
-                                      '${_money(-remaining)} DA',
+                                      isArabic ? '${_money(-remaining)} دج' : '${_money(-remaining)} DA',
                                       style: const TextStyle(
                                         fontWeight: FontWeight.w900,
                                         fontSize: 13,
@@ -490,10 +612,10 @@ class _ReceiptPreviewDialogState extends State<ReceiptPreviewDialog> {
                             ),
                             child: Column(
                               children: [
-                                const Center(
+                                Center(
                                   child: Text(
-                                    '=== COMPTE CLIENT ===',
-                                    style: TextStyle(
+                                    isArabic ? '=== حساب الزبون ===' : '=== COMPTE CLIENT ===',
+                                    style: const TextStyle(
                                       fontWeight: FontWeight.w900,
                                       fontSize: 11,
                                       color: Colors.black,
@@ -506,9 +628,9 @@ class _ReceiptPreviewDialogState extends State<ReceiptPreviewDialog> {
                                   mainAxisAlignment:
                                   MainAxisAlignment.spaceBetween,
                                   children: [
-                                    const Text('Ancien Solde :',
-                                        style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: Colors.black)),
-                                    Text('${_money(prevDebt)} DA',
+                                    Text(isArabic ? 'الرصيد السابق :' : 'Ancien Solde :',
+                                        style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: Colors.black)),
+                                    Text(isArabic ? '${_money(prevDebt)} دج' : '${_money(prevDebt)} DA',
                                         style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: Colors.black)),
                                   ],
                                 ),
@@ -517,16 +639,16 @@ class _ReceiptPreviewDialogState extends State<ReceiptPreviewDialog> {
                                   mainAxisAlignment:
                                   MainAxisAlignment.spaceBetween,
                                   children: [
-                                    const Text(
-                                      'NOUVEAU SOLDE :',
-                                      style: TextStyle(
+                                    Text(
+                                      isArabic ? 'الرصيد الجديد :' : 'NOUVEAU SOLDE :',
+                                      style: const TextStyle(
                                         fontWeight: FontWeight.w900,
                                         fontSize: 13,
                                         color: Colors.black,
                                       ),
                                     ),
                                     Text(
-                                      '${_money(prevDebt + remaining)} DA',
+                                      isArabic ? '${_money(prevDebt + remaining)} دج' : '${_money(prevDebt + remaining)} DA',
                                       style: const TextStyle(
                                         fontWeight: FontWeight.w900,
                                         fontSize: 14,
@@ -548,20 +670,20 @@ class _ReceiptPreviewDialogState extends State<ReceiptPreviewDialog> {
                           ),
                         ),
                         const SizedBox(height: 4),
-                        const Center(
+                        Center(
                           child: Text(
-                            'Merci pour votre confiance !',
-                            style: TextStyle(
+                            isArabic ? 'شكراً لثقتكم بنا' : 'Merci pour votre confiance !',
+                            style: const TextStyle(
                               fontSize: 11,
                               fontWeight: FontWeight.bold,
                               color: Colors.black87,
                             ),
                           ),
                         ),
-                        const Center(
+                        Center(
                           child: Text(
-                            'Tel: 0666629473',
-                            style: TextStyle(fontSize: 10, color: Colors.grey),
+                            isArabic ? 'الهاتف: 0666629473' : 'Tel: 0666629473',
+                            style: const TextStyle(fontSize: 10, color: Colors.grey),
                           ),
                         ),
                       ],

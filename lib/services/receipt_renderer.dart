@@ -34,14 +34,18 @@ class ReceiptRenderer {
     return (isNeg ? '-' : '') + buf.toString();
   }
 
-  static String _fmtQty(num qty, {bool isWeighed = false}) {
+  static String _fmtQty(num qty, {bool isWeighed = false, bool isArabic = false}) {
     final d = qty.toDouble();
+    String s;
     if (d == d.roundToDouble()) {
-      final s = d.toInt().toString();
-      return isWeighed ? '$s KG' : s;
+      s = d.toInt().toString();
+    } else {
+      s = d.toStringAsFixed(3).replaceAll(RegExp(r'0+$'), '').replaceAll(RegExp(r'\.$'), '');
     }
-    final s = d.toStringAsFixed(3).replaceAll(RegExp(r'0+$'), '').replaceAll(RegExp(r'\.$'), '');
-    return isWeighed ? '$s KG' : s;
+    if (isWeighed) {
+      return isArabic ? '$s كغ' : '$s KG';
+    }
+    return s;
   }
 
   // ══════════════════════════════════════════════════════
@@ -55,9 +59,11 @@ class ReceiptRenderer {
     required double paid,
     required double prevDebt,
     required int widthPx,
+    String language = 'ar',
   }) async {
+    final isArabic = language == 'ar';
     final s = widthPx / 384; // مقياس العرض (384 نقطة = ورق 58mm)
-    final k = s * 1.5; // مقياس الخط (أكبر قليلاً من المعاينة ليكون مقروءاً على الورق الحراري)
+    final k = s * 1.5; // مقياس الخط
     final pad = 8.0 * s;
     final contentW = widthPx - 2 * pad;
     double y = pad;
@@ -83,7 +89,7 @@ class ReceiptRenderer {
             height: 1.2,
           ),
         ),
-        textDirection: TextDirection.ltr,
+        textDirection: isArabic ? TextDirection.rtl : TextDirection.ltr,
         textAlign: align,
       );
       final w = maxW ?? contentW;
@@ -111,9 +117,16 @@ class ReceiptRenderer {
           bold: rBold, fixedWidth: false, maxW: contentW * 0.40);
       final y0 = y;
       ops.add((c) {
-        lp.paint(c, Offset(pad, y0));
-        final rightX = math.max(pad + lp.width + 4 * s, widthPx - pad - rp.width);
-        rp.paint(c, Offset(rightX, y0));
+        if (isArabic) {
+          final labelX = widthPx - pad - lp.width;
+          lp.paint(c, Offset(labelX, y0));
+          final amountX = math.min(pad, labelX - 4 * s - rp.width);
+          rp.paint(c, Offset(amountX, y0));
+        } else {
+          lp.paint(c, Offset(pad, y0));
+          final rightX = math.max(pad + lp.width + 4 * s, widthPx - pad - rp.width);
+          rp.paint(c, Offset(rightX, y0));
+        }
       });
       y += math.max(lp.height, rp.height) + 3 * s;
     }
@@ -135,35 +148,48 @@ class ReceiptRenderer {
       y += 6 * s;
     }
 
-    final dateStr =
-    DateFormat('dd/MM/yyyy - HH:mm', 'en_US').format(DateTime.now());
+    final dateStr = DateFormat('dd/MM/yyyy - HH:mm', 'en_US').format(DateTime.now());
     final shortId = order.id.length > 6
         ? order.id.substring(order.id.length - 6)
         : order.id;
     final remaining = total - paid;
 
-    // ── الترويسة ──
-    addText('AL QANAA GROSSISTE', 15, align: TextAlign.center);
-    addText('Vente de produits alimentaires', 10, align: TextAlign.center);
-    addDashed();
+    // ── الترويسة والمعلومات ──
+    if (isArabic) {
+      addText('مستودع القناعة', 16, align: TextAlign.center);
+      addText('بيع المواد الغذائية بالجملة', 10.5, align: TextAlign.center);
+      addDashed();
 
-    // ── معلومات الوصل والزبون ──
-    addText('Date   : $dateStr', 11, bold: false);
-    addText('Order  : #$shortId', 11, bold: false);
-    addText('Client : ${customerName.trim().isEmpty ? "-" : customerName.trim()}', 12);
-    if (customerPhone.trim().isNotEmpty) {
-      addText('Tel    : ${customerPhone.trim()}', 11, bold: false);
+      addText('التاريخ    : $dateStr', 11, bold: false);
+      addText('رقم الطلب : #$shortId', 11, bold: false);
+      addText('اسم الزبون : ${customerName.trim().isEmpty ? "-" : customerName.trim()}', 12);
+      if (customerPhone.trim().isNotEmpty) {
+        addText('الهاتف    : ${customerPhone.trim()}', 11, bold: false);
+      }
+      addDashed();
+    } else {
+      addText('AL QANAA GROSSISTE', 15, align: TextAlign.center);
+      addText('Vente de produits alimentaires', 10, align: TextAlign.center);
+      addDashed();
+
+      addText('Date   : $dateStr', 11, bold: false);
+      addText('Order  : #$shortId', 11, bold: false);
+      addText('Client : ${customerName.trim().isEmpty ? "-" : customerName.trim()}', 12);
+      if (customerPhone.trim().isNotEmpty) {
+        addText('Tel    : ${customerPhone.trim()}', 11, bold: false);
+      }
+      addDashed();
     }
-    addDashed();
 
-    // ── المنتجات (مجمّعة حسب الاسم + النوع، تماماً كالمعاينة) ──
+    // ── المنتجات (مجمّعة حسب الاسم والنوع والسعر وسعر الحبة) ──
     final Map<String, Map<String, dynamic>> grouped = {};
     for (final it in order.items) {
-      final name = it['productName']?.toString() ?? 'Produit';
+      final name = it['productName']?.toString() ?? (isArabic ? 'منتج' : 'Produit');
       final isCarton = it['isCarton'] == true;
       final isWeighed = it['isWeighed'] == true;
-      final key = '$name-$isCarton-$isWeighed';
       final price = (it['price'] as num? ?? 0).toDouble();
+      final unitsPerCarton = (it['unitsPerCarton'] as num? ?? 1).toInt();
+      final key = '$name-$isCarton-$isWeighed-$price-$unitsPerCarton';
       final qty = (it['quantity'] as num? ?? 0).toDouble();
       final flavor = it['flavor']?.toString() ?? '';
 
@@ -173,17 +199,19 @@ class ReceiptRenderer {
             (grouped[key]!['total'] as double) + (qty * price);
         if (flavor.isNotEmpty) {
           (grouped[key]!['flavors'] as List<String>)
-              .add('$flavor (${_fmtQty(qty, isWeighed: isWeighed)})');
+              .add('$flavor (${_fmtQty(qty, isWeighed: isWeighed, isArabic: isArabic)})');
         }
       } else {
         grouped[key] = {
           'productName': name,
           'quantity': qty,
           'total': qty * price,
+          'price': price,
+          'unitsPerCarton': unitsPerCarton,
           'isCarton': isCarton,
           'isWeighed': isWeighed,
           'flavors': flavor.isNotEmpty
-              ? <String>['$flavor (${_fmtQty(qty, isWeighed: isWeighed)})']
+              ? <String>['$flavor (${_fmtQty(qty, isWeighed: isWeighed, isArabic: isArabic)})']
               : <String>[],
         };
       }
@@ -194,37 +222,82 @@ class ReceiptRenderer {
       final name = data['productName'] as String;
       final qty = data['quantity'] as double;
       final totalItem = data['total'] as double;
+      final price = data['price'] as double;
+      final unitsPerCarton = data['unitsPerCarton'] as int;
       final isCarton = data['isCarton'] == true;
       final isWeighed = data['isWeighed'] == true;
-      final type = isCarton ? 'Crt' : 'Unt';
       final flavorsList = data['flavors'] as List<String>;
 
-      addText('$idx. $name ($type)', 11.5, gap: 1);
-      addRow('   Qte: ${_fmtQty(qty, isWeighed: isWeighed)}', '${_money(totalItem)} DA',
-          10.5, 11.5, lBold: false, rBold: true);
-      if (flavorsList.isNotEmpty) {
-        addText('   Aromes: ${flavorsList.join(", ")}', 9.5,
-            bold: false, italic: true);
+      final typeLabel = isWeighed
+          ? (isArabic ? 'كغ' : 'KG')
+          : (isCarton ? (isArabic ? 'كرتون' : 'Crt') : (isArabic ? 'حبة' : 'Unt'));
+
+      addText('$idx. $name ($typeLabel)', 11.5, gap: 1);
+
+      if (isArabic) {
+        addRow('الكمية: ${_fmtQty(qty, isWeighed: isWeighed, isArabic: true)}', '${_money(totalItem)} دج',
+            10.5, 11.5, lBold: false, rBold: true);
+
+        if (isCarton && unitsPerCarton > 1) {
+          final piecePrice = price / unitsPerCarton;
+          addText('   سعر الكرتون: ${_money(price)} دج  •  سعر الحبة: ${_money(piecePrice)} دج ($unitsPerCarton حبة)', 9.5,
+              bold: false, italic: true);
+        }
+
+        if (flavorsList.isNotEmpty) {
+          addText('   النكهات: ${flavorsList.join(", ")}', 9.5,
+              bold: false, italic: true);
+        }
+      } else {
+        addRow('   Qte: ${_fmtQty(qty, isWeighed: isWeighed)}', '${_money(totalItem)} DA',
+            10.5, 11.5, lBold: false, rBold: true);
+
+        if (isCarton && unitsPerCarton > 1) {
+          final piecePrice = price / unitsPerCarton;
+          addText('   Prix Crt: ${_money(price)} DA  •  Prix Pce: ${_money(piecePrice)} DA ($unitsPerCarton pcs)', 9.5,
+              bold: false, italic: true);
+        }
+
+        if (flavorsList.isNotEmpty) {
+          addText('   Aromes: ${flavorsList.join(", ")}', 9.5,
+              bold: false, italic: true);
+        }
       }
       y += 3 * s;
       idx++;
     }
     addDashed();
 
-    // ── الحسابات (خطوط عريضة وواضحة جداً) ──
+    // ── الحسابات ──
     final totalBoxTop = y;
     y += 4 * s;
-    addRow('TOTAL A PAYER :', '${_money(total)} DA', 12, 12, lBold: true, rBold: true);
-    y += 3 * s;
-    addRow('Montant Verse :', '${_money(paid)} DA', 12, 12, lBold: true, rBold: true);
-    if (remaining > 0) {
-      y += 2 * s;
-      addRow('Reste Facture :', '${_money(remaining)} DA', 13, 13.5,
-          lBold: true, rBold: true);
-    } else if (remaining < 0) {
-      y += 2 * s;
-      addRow(prevDebt > 0 ? 'Déduit du solde :' : 'Rendu (Monnaie) :', '${_money(-remaining)} DA', 13, 13.5,
-          lBold: true, rBold: true);
+
+    if (isArabic) {
+      addRow('إجمالي الفاتورة :', '${_money(total)} دج', 12, 12, lBold: true, rBold: true);
+      y += 3 * s;
+      addRow('المبلغ المدفوع :', '${_money(paid)} دج', 12, 12, lBold: true, rBold: true);
+      if (remaining > 0) {
+        y += 2 * s;
+        addRow('المتبقي من الفاتورة :', '${_money(remaining)} دج', 13, 13.5,
+            lBold: true, rBold: true);
+      } else if (remaining < 0) {
+        y += 2 * s;
+        addRow(prevDebt > 0 ? 'مخصوم من الرصيد :' : 'المسترجع (الباقي) :', '${_money(-remaining)} دج', 13, 13.5,
+            lBold: true, rBold: true);
+      }
+    } else {
+      addRow('TOTAL A PAYER :', '${_money(total)} DA', 12, 12, lBold: true, rBold: true);
+      y += 3 * s;
+      addRow('Montant Verse :', '${_money(paid)} DA', 12, 12, lBold: true, rBold: true);
+      if (remaining > 0) {
+        y += 2 * s;
+        addRow('Reste Facture :', '${_money(remaining)} DA', 13, 13.5,
+            lBold: true, rBold: true);
+      } else if (remaining < 0) {
+        y += 2 * s;
+        addRow(prevDebt > 0 ? 'Déduit du solde :' : 'Rendu (Monnaie) :', '${_money(-remaining)} DA', 13, 13.5,
+            lBold: true, rBold: true);
+      }
     }
     y += 4 * s;
     final totalBoxBottom = y;
@@ -243,13 +316,13 @@ class ReceiptRenderer {
       y += 8 * s;
       final boxTop = y;
       y += 4 * s;
-      addText('=== COMPTE CLIENT ===', 10.5, align: TextAlign.center, bold: true);
+      addText(isArabic ? '=== حساب الزبون ===' : '=== COMPTE CLIENT ===', 10.5, align: TextAlign.center, bold: true);
       y += 2 * s;
-      addRow('Ancien Solde :', '${_money(prevDebt)} DA', 12, 12,
+      addRow(isArabic ? 'الرصيد السابق :' : 'Ancien Solde :', isArabic ? '${_money(prevDebt)} دج' : '${_money(prevDebt)} DA', 12, 12,
           lBold: true, rBold: true);
       y += 3 * s;
-      addRow('NOUVEAU SOLDE :',
-          '${_money(newSolde)} DA', 13.5, 15,
+      addRow(isArabic ? 'الرصيد الجديد :' : 'NOUVEAU SOLDE :',
+          isArabic ? '${_money(newSolde)} دج' : '${_money(newSolde)} DA', 13.5, 15,
           lBold: true, rBold: true);
       y += 4 * s;
       final boxBottom = y;
@@ -267,8 +340,8 @@ class ReceiptRenderer {
     addDashed();
 
     // ── التذييل ──
-    addText('Merci pour votre confiance !', 11, align: TextAlign.center);
-    addText('Tel: 0666629473', 10, bold: false, align: TextAlign.center);
+    addText(isArabic ? 'شكراً لثقتكم بنا' : 'Merci pour votre confiance !', 11, align: TextAlign.center);
+    addText(isArabic ? 'الهاتف: 0666629473' : 'Tel: 0666629473', 10, bold: false, align: TextAlign.center);
     y += pad;
 
     // ── التسجيل في صورة ──
@@ -299,6 +372,7 @@ class ReceiptRenderer {
     required double paid,
     required double prevDebt,
     int widthPx = 384,
+    String language = 'ar',
   }) async {
     final img = await _render(
       order: order,
@@ -308,6 +382,7 @@ class ReceiptRenderer {
       paid: paid,
       prevDebt: prevDebt,
       widthPx: widthPx,
+      language: language,
     );
 
     final w = img.width;
@@ -317,7 +392,7 @@ class ReceiptRenderer {
     final px = data.buffer.asUint8List();
 
     final bytesPerRow = (w + 7) ~/ 8;
-    const band = 24; // عدد الأسطر في كل أمر طباعة (صغير لتفادي فيض ذاكرة الطابعة)
+    const band = 24; // عدد الأسطر في كل أمر طباعة
     final out = <int>[];
 
     for (int y0 = 0; y0 < h; y0 += band) {
@@ -359,6 +434,7 @@ class ReceiptRenderer {
     required double paid,
     required double prevDebt,
     int widthPx = 576,
+    String language = 'ar',
   }) async {
     final img = await _render(
       order: order,
@@ -368,6 +444,7 @@ class ReceiptRenderer {
       paid: paid,
       prevDebt: prevDebt,
       widthPx: widthPx,
+      language: language,
     );
     final data = await img.toByteData(format: ui.ImageByteFormat.png);
     if (data == null) throw Exception('تعذر تحويل صورة الوصل');

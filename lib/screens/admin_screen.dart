@@ -821,6 +821,7 @@ class _AdminScreenState extends State<AdminScreen>
       'typeLabel': p.isWeighed ? 'KG' : (isCarton ? 'كرتون' : 'حبة'),
       'flavor': '',
       'isWeighed': p.isWeighed,
+      'unitsPerCarton': p.unitsPerCarton,
     };
   }
 

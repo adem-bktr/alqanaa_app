@@ -127,6 +127,33 @@ void main() {
       expect(orderItem['quantity'], 2.75);
       expect(orderItem['typeLabel'], 'KG');
     });
+
+    test('CartItem toOrderItem includes unitsPerCarton snapshot', () {
+      final item = CartItem(
+        product: product,
+        quantity: 1,
+        isCarton: true,
+      );
+
+      final orderItem = item.toOrderItem();
+      expect(orderItem['unitsPerCarton'], 12);
+      expect(orderItem['price'], 1200.0);
+    });
+
+    test('Carton piece price calculation from modified carton price', () {
+      final item = CartItem(
+        product: product,
+        quantity: 1,
+        isCarton: true,
+        overridePrice: 3000.0, // Admin modified price from 1200 to 3000
+      );
+
+      final orderItem = item.toOrderItem();
+      expect(orderItem['price'], 3000.0);
+      final unitsPerCarton = orderItem['unitsPerCarton'] as int;
+      final piecePrice = (orderItem['price'] as double) / unitsPerCarton;
+      expect(piecePrice, 250.0); // 3000 / 12 = 250
+    });
   });
 
   group('UserModel Tests', () {

@@ -836,6 +836,7 @@ class _CartScreenState extends State<CartScreen> {
           'flavor': i.flavor ?? '',
           'priceOverridden': i.hasOverridePrice,
           'isWeighed': i.product.isWeighed,
+          'unitsPerCarton': i.product.unitsPerCarton,
         })
             .toList(),
         total: total,

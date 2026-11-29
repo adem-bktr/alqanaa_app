@@ -868,6 +868,7 @@ class PrinterService {
     required String customerPhone,
     double? amountPaid,
     double? customerDebtBalance,
+    String language = 'ar',
   }) async {
     lastError = null;
 
@@ -884,6 +885,7 @@ class PrinterService {
           paid: amountPaid ?? order.paidAmount,
           prevDebt: customerDebtBalance ?? 0,
           widthPx: 576,
+          language: language,
         );
       } catch (e) {
         debugPrint('⚠️ Receipt render failed (desktop): $e');
@@ -910,29 +912,29 @@ class PrinterService {
       }
       final profile = await CapabilityProfile.load();
       final g = Generator(PaperSize.mm58, profile);
-      debugPrint('🖨️ Starting print — ${order.items.length} products');
+      debugPrint('🖨️ Starting print ($language) — ${order.items.length} products');
       final orderTotal = _calcTotal(order);
 
       List<int> bytes = [];
       bool asImage = false;
       try {
-        if (!useImageReceipt) {
-          throw const FormatException('image receipt disabled');
+        // ✅ للغة العربية أو عند تفعيل طباعة الصورة: نستخدم ReceiptRenderer.buildRaster
+        if (language == 'ar' || useImageReceipt) {
+          final raster = await ReceiptRenderer.buildRaster(
+            order: order,
+            customerName: customerName,
+            customerPhone: customerPhone,
+            total: orderTotal,
+            paid: amountPaid ?? order.paidAmount,
+            prevDebt: customerDebtBalance ?? 0,
+            widthPx: 384,
+            language: language,
+          );
+          bytes = [...g.reset(), ...raster, ...g.feed(3), ...g.cut()];
+          asImage = true;
         }
-        // ✅ الوصل يُرسم كصورة بنفس تصميم المعاينة (والعربية تُطبع كما هي)
-        final raster = await ReceiptRenderer.buildRaster(
-          order: order,
-          customerName: customerName,
-          customerPhone: customerPhone,
-          total: orderTotal,
-          paid: amountPaid ?? order.paidAmount,
-          prevDebt: customerDebtBalance ?? 0,
-          widthPx: 384,
-        );
-        bytes = [...g.reset(), ...raster, ...g.feed(3), ...g.cut()];
-        asImage = true;
       } catch (e) {
-        debugPrint('ℹ️ Using text receipt ($e)');
+        debugPrint('ℹ️ Raster receipt build fallback: $e');
       }
 
       if (!asImage) {

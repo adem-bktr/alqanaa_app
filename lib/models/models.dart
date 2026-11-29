@@ -441,6 +441,7 @@ class CartItem {
     'typeLabel': typeLabel,
     'flavor': flavor ?? '',
     'isWeighed': product.isWeighed,
+    'unitsPerCarton': product.unitsPerCarton,
   };
 }
 

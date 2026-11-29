@@ -349,6 +349,7 @@ class _DesktopPosViewState extends State<DesktopPosView> {
               : i.product.purchasePrice,
           'priceOverridden': i.hasOverridePrice,
           'isWeighed': i.product.isWeighed,
+          'unitsPerCarton': i.product.unitsPerCarton,
         })
             .toList(),
         total: total,

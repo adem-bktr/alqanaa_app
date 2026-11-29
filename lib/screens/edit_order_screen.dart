@@ -276,6 +276,7 @@ class _EditOrderScreenState extends State<EditOrderScreen> {
       // تكلفة الشراء وقت الإضافة (لسجل الأرباح)
       'cost': isCarton ? p.purchasePrice * p.unitsPerCarton : p.purchasePrice,
       'isWeighed': p.isWeighed,
+      'unitsPerCarton': p.unitsPerCarton,
     };
   }
 
