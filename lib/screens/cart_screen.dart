@@ -827,6 +827,7 @@ class _CartScreenState extends State<CartScreen> {
               ? i.product.purchasePrice * i.product.unitsPerCarton
               : i.product.purchasePrice,
           'productName': i.product.name,
+          'arabicName': i.product.arabicName,
           'quantity': i.quantity,
           // ✅ i.unitPrice يأخذ بالحسبان السعر المعدّل (overridePrice) إن وُجد
           'price': i.unitPrice,

@@ -337,6 +337,7 @@ class _DesktopPosViewState extends State<DesktopPosView> {
           // ✅ بدون productId لا يخصم saveOrder المخزون ولا يُحسب الربح بدقة
           'productId': i.product.id,
           'productName': i.product.name,
+          'arabicName': i.product.arabicName,
           'quantity': i.quantity,
           'price': i.unitPrice,
           'unitPrice': i.unitPrice,

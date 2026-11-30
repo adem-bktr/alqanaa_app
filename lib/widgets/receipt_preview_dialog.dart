@@ -372,13 +372,26 @@ class _ReceiptPreviewDialogState extends State<ReceiptPreviewDialog> {
                             final Map<String, Map<String, dynamic>> grouped = {};
                             for (final it in widget.order.items) {
                               final rawName = it['productName']?.toString() ?? (isArabic ? 'منتج' : 'Produit');
+                              final customArabic = it['arabicName']?.toString().trim() ?? '';
                               final isCarton = it['isCarton'] == true;
                               final isWeighed = it['isWeighed'] == true;
                               final price = (it['price'] as num? ?? 0).toDouble();
                               final unitsPerCarton = (it['unitsPerCarton'] as num? ?? 1).toInt();
-                              final key = '$rawName-$isCarton-$isWeighed-$price-$unitsPerCarton';
                               final qty = (it['quantity'] as num? ?? 0).toDouble();
                               final flavor = it['flavor']?.toString() ?? '';
+
+                              String displayName;
+                              if (isArabic) {
+                                if (customArabic.isNotEmpty) {
+                                  displayName = customArabic;
+                                } else {
+                                  displayName = toArabicProductName(rawName);
+                                }
+                              } else {
+                                displayName = rawName;
+                              }
+
+                              final key = '$displayName-$isCarton-$isWeighed-$price-$unitsPerCarton';
 
                               if (grouped.containsKey(key)) {
                                 grouped[key]!['quantity'] = (grouped[key]!['quantity'] as double) + qty;
@@ -390,7 +403,7 @@ class _ReceiptPreviewDialogState extends State<ReceiptPreviewDialog> {
                               } else {
                                 grouped[key] = {
                                   'rawName': rawName,
-                                  'productName': isArabic ? toArabicProductName(rawName) : rawName,
+                                  'productName': displayName,
                                   'quantity': qty,
                                   'total': qty * price,
                                   'price': price,

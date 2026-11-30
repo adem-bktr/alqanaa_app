@@ -267,6 +267,7 @@ class _EditOrderScreenState extends State<EditOrderScreen> {
     return {
       'productId': p.id,
       'productName': p.name,
+      'arabicName': p.arabicName,
       'quantity': 1,
       'price': price,
       'unitPrice': price,

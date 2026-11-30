@@ -36,6 +36,7 @@ class _AdminScreenState extends State<AdminScreen>
 
   final brandNameController = TextEditingController();
   final productNameController = TextEditingController();
+  final productArabicNameController = TextEditingController(); // ✅ جديد
   final cartonNormalController = TextEditingController();
   final unitNormalController = TextEditingController();
   final cartonSpecialController = TextEditingController();
@@ -514,6 +515,7 @@ class _AdminScreenState extends State<AdminScreen>
     WidgetsBinding.instance.removeObserver(this);
     brandNameController.dispose();
     productNameController.dispose();
+    productArabicNameController.dispose(); // ✅ جديد
     cartonNormalController.dispose();
     unitNormalController.dispose();
     cartonSpecialController.dispose();
@@ -813,6 +815,7 @@ class _AdminScreenState extends State<AdminScreen>
     return {
       'productId': p.id,
       'productName': p.name,
+      'arabicName': p.arabicName,
       'quantity': 1,
       'price': price,
       'cost': isCarton ? p.purchasePrice * p.unitsPerCarton : p.purchasePrice,
@@ -1263,6 +1266,7 @@ class _AdminScreenState extends State<AdminScreen>
         brandId: selectedBrand!.id,
         categoryId: selectedCategoryForProduct?.id ?? '',
         name: productNameController.text.trim(),
+        arabicName: productArabicNameController.text.trim(),
         priceCartonNormal:
         double.tryParse(cartonNormalController.text) ?? 0,
         priceUnitNormal:
@@ -1289,6 +1293,7 @@ class _AdminScreenState extends State<AdminScreen>
 
       debugPrint('✅ تم حفظ المنتج في Firestore');
       productNameController.clear();
+      productArabicNameController.clear(); // ✅ جديد
       purchasePriceCartonController.clear(); // ✅ جديد
       cartonNormalController.clear();
       unitNormalController.clear();
@@ -1768,6 +1773,7 @@ class _AdminScreenState extends State<AdminScreen>
     if (!mounted) return;
 
     final nameCtrl = TextEditingController(text: product.name);
+    final arabicNameCtrl = TextEditingController(text: product.arabicName);
     final cartonNCtrl = TextEditingController(
         text: product.priceCartonNormal.toString());
     final unitNCtrl = TextEditingController(
@@ -1865,6 +1871,8 @@ class _AdminScreenState extends State<AdminScreen>
                   ),
                   const SizedBox(height: 12),
                   _dialogField(nameCtrl, 'اسم المنتج'),
+                  const SizedBox(height: 8),
+                  _dialogField(arabicNameCtrl, 'اسم المنتج بالعربية (اختياري)'),
                   const SizedBox(height: 8),
                   CheckboxListTile(
                     title: const Text('منتج موزون (يُباع بالكيلوغرام KG)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
@@ -2159,6 +2167,7 @@ class _AdminScreenState extends State<AdminScreen>
                     brandId: editBrand?.id ?? product.brandId,
                     categoryId: editCategory?.id ?? '',
                     name: nameCtrl.text,
+                    arabicName: arabicNameCtrl.text.trim(),
                     priceCartonNormal:
                     double.tryParse(cartonNCtrl.text) ?? 0,
                     priceUnitNormal:
@@ -3435,6 +3444,21 @@ class _AdminScreenState extends State<AdminScreen>
           decoration: InputDecoration(
             hintText: 'اسم المنتج',
             prefixIcon: const Icon(Icons.inventory_2_outlined,
+                color: Color(0xFF2E7D32)),
+            filled: true,
+            fillColor: fillColor,
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12),
+              borderSide: BorderSide.none,
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
+        TextField(
+          controller: productArabicNameController,
+          decoration: InputDecoration(
+            hintText: 'اسم المنتج بالعربية (اختياري)',
+            prefixIcon: const Icon(Icons.translate_outlined,
                 color: Color(0xFF2E7D32)),
             filled: true,
             fillColor: fillColor,

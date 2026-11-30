@@ -497,15 +497,26 @@ class PrinterService {
     final Map<String, Map<String, dynamic>> grouped = {};
     for (final it in order.items) {
       final rawName = it['productName']?.toString() ?? (isArabic ? 'منتج' : 'Produit');
+      final customArabic = it['arabicName']?.toString().trim() ?? '';
       final isCarton = it['isCarton'] == true;
       final isWeighed = it['isWeighed'] == true;
       final price = (it['price'] as num? ?? 0).toDouble();
       final unitsPerCarton = (it['unitsPerCarton'] as num? ?? 1).toInt();
-      final key = '$rawName-$isCarton-$isWeighed-$price-$unitsPerCarton';
       final qty = (it['quantity'] as num? ?? 0).toDouble();
       final flavor = _clean(it['flavor']);
 
-      final displayName = isArabic ? toArabicProductName(rawName) : _clean(rawName);
+      String displayName;
+      if (isArabic) {
+        if (customArabic.isNotEmpty) {
+          displayName = customArabic;
+        } else {
+          displayName = toArabicProductName(rawName);
+        }
+      } else {
+        displayName = _clean(rawName);
+      }
+
+      final key = '$displayName-$isCarton-$isWeighed-$price-$unitsPerCarton';
 
       if (grouped.containsKey(key)) {
         grouped[key]!['quantity'] = (grouped[key]!['quantity'] as double) + qty;
@@ -885,14 +896,25 @@ class PrinterService {
                     final Map<String, Map<String, dynamic>> grouped = {};
                     for (final it in order.items) {
                       final rawName = it['productName']?.toString() ?? (isArabic ? 'منتج' : 'Produit');
+                      final customArabic = it['arabicName']?.toString().trim() ?? '';
                       final isCarton = it['isCarton'] == true;
                       final isWeighed = it['isWeighed'] == true;
                       final price = (it['price'] as num? ?? 0).toDouble();
                       final unitsPerCarton = (it['unitsPerCarton'] as num? ?? 1).toInt();
-                      final key = '$rawName-$isCarton-$isWeighed-$price-$unitsPerCarton';
                       final qty = (it['quantity'] as num? ?? 0).toDouble();
 
-                      final displayName = isArabic ? toArabicProductName(rawName) : _clean(rawName);
+                      String displayName;
+                      if (isArabic) {
+                        if (customArabic.isNotEmpty) {
+                          displayName = customArabic;
+                        } else {
+                          displayName = toArabicProductName(rawName);
+                        }
+                      } else {
+                        displayName = _clean(rawName);
+                      }
+
+                      final key = '$displayName-$isCarton-$isWeighed-$price-$unitsPerCarton';
 
                       if (grouped.containsKey(key)) {
                         grouped[key]!['quantity'] = (grouped[key]!['quantity'] as double) + qty;

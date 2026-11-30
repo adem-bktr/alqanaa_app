@@ -258,6 +258,7 @@ class Product {
   final String brandId;
   final String categoryId;
   final String name;
+  final String arabicName; // ✅ الاسم العربي للمنتج
   final double priceCartonNormal;
   final double priceUnitNormal;
   final double priceCartonSpecial;
@@ -280,6 +281,7 @@ class Product {
     required this.brandId,
     this.categoryId = '',
     required this.name,
+    this.arabicName = '',
     required this.priceCartonNormal,
     required this.priceUnitNormal,
     required this.priceCartonSpecial,
@@ -319,6 +321,7 @@ class Product {
     'brandId': brandId,
     'categoryId': categoryId,
     'name': name,
+    'arabicName': arabicName,
     'priceCartonNormal': priceCartonNormal,
     'priceUnitNormal': priceUnitNormal,
     'priceCartonSpecial': priceCartonSpecial,
@@ -358,6 +361,7 @@ class Product {
       brandId: _s(json['brandId']),
       categoryId: _s(json['categoryId']),
       name: _s(json['name']),
+      arabicName: _s(json['arabicName']),
       priceCartonNormal: _d(json['priceCartonNormal']),
       priceUnitNormal: _d(json['priceUnitNormal']),
       priceCartonSpecial: _d(json['priceCartonSpecial']),
@@ -434,6 +438,7 @@ class CartItem {
   Map<String, dynamic> toOrderItem() => {
     'productId': product.id,
     'productName': product.name,
+    'arabicName': product.arabicName,
     'quantity': quantity,
     'price': unitPrice,
     'unitPrice': unitPrice,
