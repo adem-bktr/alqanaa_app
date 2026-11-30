@@ -42,6 +42,32 @@ void main() {
       expect(json['unitsPerCarton'], 10);
     });
 
+    test('Product.fromJson and toJson roundtrip with arabicName', () {
+      final sampleWithArabic = {
+        'id': 'p2',
+        'brandId': 'b1',
+        'name': 'MILKA 17PC',
+        'arabicName': 'ميلكا 17 قطعة',
+        'priceCartonNormal': 3000.0,
+        'priceUnitNormal': 200.0,
+        'priceCartonSpecial': 2800.0,
+        'priceUnitSpecial': 180.0,
+        'purchasePrice': 150.0,
+        'stockQuantity': 100.0,
+        'unitsPerCarton': 17,
+        'sellType': 'both',
+        'isAvailable': true,
+      };
+
+      final product = Product.fromJson(sampleWithArabic);
+      expect(product.name, 'MILKA 17PC');
+      expect(product.arabicName, 'ميلكا 17 قطعة');
+
+      final json = product.toJson();
+      expect(json['name'], 'MILKA 17PC');
+      expect(json['arabicName'], 'ميلكا 17 قطعة');
+    });
+
     test('discountedPrice calculates discount correctly', () {
       final product = Product.fromJson({
         ...sampleProductJson,

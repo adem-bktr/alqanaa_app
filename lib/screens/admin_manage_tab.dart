@@ -722,9 +722,9 @@ extension AdminManageTabX on _AdminScreenState {
                     ),
                   ),
                 ),
-                title: Text(product.name,
-                    style: const TextStyle(
-                        fontWeight: FontWeight.bold)),
+                title: Text(
+                    product.arabicName.isNotEmpty ? '${product.name} • ${product.arabicName}' : product.name,
+                    style: const TextStyle(fontWeight: FontWeight.bold)),
                 subtitle: Column(
                   crossAxisAlignment:
                   CrossAxisAlignment.start,

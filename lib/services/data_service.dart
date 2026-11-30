@@ -484,13 +484,14 @@ class DataService {
     final q = query.trim().toLowerCase();
     if (q.isEmpty) return [];
     final all = await getAllProducts();
-    return all.where((p) => p.name.toLowerCase().contains(q)).toList();
+    return all.where((p) => p.name.toLowerCase().contains(q) || p.arabicName.toLowerCase().contains(q)).toList();
   }
 
   static Map<String, dynamic> _productMap(app_models.Product p, String url) => {
     'brandId': p.brandId,
     'categoryId': p.categoryId,
     'name': p.name,
+    'arabicName': p.arabicName,
     'priceCartonNormal': p.priceCartonNormal,
     'priceUnitNormal': p.priceUnitNormal,
     'priceCartonSpecial': p.priceCartonSpecial,

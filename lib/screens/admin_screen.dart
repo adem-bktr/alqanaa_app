@@ -994,9 +994,13 @@ class _AdminScreenState extends State<AdminScreen>
                     itemCount: allProducts.length,
                     itemBuilder: (context, i) {
                       final p = allProducts[i];
-                      if (query.isNotEmpty && !p.name.toLowerCase().contains(query)) return const SizedBox.shrink();
+                      if (query.isNotEmpty &&
+                          !p.name.toLowerCase().contains(query) &&
+                          !p.arabicName.toLowerCase().contains(query)) {
+                        return const SizedBox.shrink();
+                      }
                       return ListTile(
-                        title: Text(p.name),
+                        title: Text(p.arabicName.isNotEmpty ? '${p.name} (${p.arabicName})' : p.name),
                         subtitle: Text(_productPriceHint(p, useSpecial)),
                         onTap: () async {
                           final isCarton = await _askCartonOrUnit(p);
