@@ -11,6 +11,7 @@ import 'package:pdf/widgets.dart' as pw;
 import 'package:permission_handler/permission_handler.dart';
 import '../models/models.dart';
 import 'receipt_renderer.dart';
+import 'arabic_text_encoder.dart';
 
 class PrinterService {
   static String? _connectedAddress;
@@ -675,6 +676,191 @@ class PrinterService {
     return t;
   }
 
+  /// ✅ بناء أوامر النص العربي المباشرة ESC/POS لـ Code Page 22
+  static List<int> _buildArabicEscPosReceipt({
+    required Order order,
+    required String customerName,
+    required String customerPhone,
+    required double total,
+    required double paid,
+    required double prevDebt,
+  }) {
+    final List<int> bytes = [];
+
+    // 1. تهيئة الطابعة وااختيار Code Page 22 (Arabic)
+    bytes.addAll(ArabicTextEncoder.getSelectCodePage22Cmd());
+
+    final dateStr = DateFormat('dd/MM/yyyy - HH:mm', 'en_US').format(DateTime.now());
+    final shortId = order.id.length > 6 ? order.id.substring(order.id.length - 6) : order.id;
+    final remaining = total - paid;
+    const dashLine = '--------------------------------';
+
+    void addLine(String text, {bool alignCenter = false, bool bold = false}) {
+      if (bold) {
+        bytes.addAll([0x1B, 0x45, 0x01]);
+      } else {
+        bytes.addAll([0x1B, 0x45, 0x00]);
+      }
+
+      if (alignCenter) {
+        bytes.addAll([0x1B, 0x61, 0x01]); // Align Center
+      } else {
+        bytes.addAll([0x1B, 0x61, 0x00]); // Align Left
+      }
+
+      bytes.addAll(ArabicTextEncoder.encodeArabic(text));
+      bytes.add(0x0A); // Line feed
+    }
+
+    void addRowTwoCols(String rightLabel, String leftAmount) {
+      bytes.addAll([0x1B, 0x45, 0x00]);
+      bytes.addAll([0x1B, 0x61, 0x00]);
+
+      final encodedLeft = ArabicTextEncoder.encodeArabic(leftAmount);
+      final encodedRight = ArabicTextEncoder.encodeArabic(rightLabel);
+
+      final totalLen = encodedLeft.length + encodedRight.length;
+      final spaces = totalLen < 32 ? 32 - totalLen : 1;
+
+      final lineBytes = <int>[];
+      lineBytes.addAll(encodedLeft);
+      lineBytes.addAll(List.filled(spaces, 0x20));
+      lineBytes.addAll(encodedRight);
+
+      bytes.addAll(lineBytes);
+      bytes.add(0x0A);
+    }
+
+    // ── الترويسة ──
+    addLine('مستودع القناعة', alignCenter: true, bold: true);
+    addLine('بيع المواد الغذائية بالجملة', alignCenter: true);
+    addLine(dashLine, alignCenter: true);
+
+    // ── المعلومات ──
+    addLine('التاريخ    : $dateStr');
+    addLine('رقم الطلب : #$shortId');
+    addLine('اسم الزبون : ${customerName.trim().isEmpty ? "-" : customerName.trim()}');
+    if (customerPhone.trim().isNotEmpty) {
+      addLine('الهاتف    : ${customerPhone.trim()}');
+    }
+    addLine(dashLine, alignCenter: true);
+
+    // ── الأصناف ──
+    final Map<String, Map<String, dynamic>> grouped = {};
+    for (final it in order.items) {
+      final rawName = it['productName']?.toString() ?? 'منتج';
+      final customArabic = it['arabicName']?.toString().trim() ?? '';
+      final isCarton = it['isCarton'] == true;
+      final isWeighed = it['isWeighed'] == true;
+      final price = (it['price'] as num? ?? 0).toDouble();
+      final unitsPerCarton = (it['unitsPerCarton'] as num? ?? 1).toInt();
+      final qty = (it['quantity'] as num? ?? 0).toDouble();
+      final flavor = _clean(it['flavor']);
+
+      final displayName = customArabic.isNotEmpty ? customArabic : toArabicProductName(rawName);
+      final key = '$displayName-$isCarton-$isWeighed-$price-$unitsPerCarton';
+
+      if (grouped.containsKey(key)) {
+        grouped[key]!['quantity'] = (grouped[key]!['quantity'] as double) + qty;
+        grouped[key]!['total'] = (grouped[key]!['total'] as double) + (qty * price);
+        if (flavor.isNotEmpty) {
+          (grouped[key]!['flavors'] as List<String>).add('$flavor (${_fmtQty(qty, isWeighed: isWeighed, isArabic: true)})');
+        }
+      } else {
+        grouped[key] = {
+          'productName': displayName,
+          'quantity': qty,
+          'total': qty * price,
+          'price': price,
+          'unitsPerCarton': unitsPerCarton,
+          'isCarton': isCarton,
+          'isWeighed': isWeighed,
+          'flavors': flavor.isNotEmpty
+              ? <String>['$flavor (${_fmtQty(qty, isWeighed: isWeighed, isArabic: true)})']
+              : <String>[],
+        };
+      }
+    }
+
+    int idx = 1;
+    for (final data in grouped.values) {
+      final name = data['productName'] as String;
+      final qty = (data['quantity'] as num).toDouble();
+      final totalItem = (data['total'] as num).toDouble();
+      final price = (data['price'] as num).toDouble();
+      final unitsPerCarton = (data['unitsPerCarton'] as num).toInt();
+      final isCarton = data['isCarton'] == true;
+      final isWeighed = data['isWeighed'] == true;
+      final flavorsList = data['flavors'] as List<String>;
+
+      final typeLabel = isWeighed ? 'كغ' : (isCarton ? 'كرتون' : 'حبة');
+
+      addLine('$idx. $name ($typeLabel)', bold: true);
+      addRowTwoCols('الكمية: ${_fmtQty(qty, isWeighed: isWeighed, isArabic: true)}', '${_money(totalItem)} دج');
+
+      if (isCarton && unitsPerCarton > 1) {
+        final piecePrice = price / unitsPerCarton;
+        addLine('   سعر الكرتون: ${_money(price)} دج  •  سعر الحبة: ${_money(piecePrice)} دج ($unitsPerCarton حبة)');
+      }
+
+      if (flavorsList.isNotEmpty) {
+        addLine('   النكهات: ${flavorsList.join(", ")}');
+      }
+
+      idx++;
+    }
+    addLine(dashLine, alignCenter: true);
+
+    // ── الحسابات ──
+    addRowTwoCols('إجمالي الفاتورة :', '${_money(total)} دج');
+    addRowTwoCols('المبلغ المدفوع :', '${_money(paid)} دج');
+    if (remaining > 0) {
+      addRowTwoCols('المتبقي من الفاتورة :', '${_money(remaining)} دج');
+    } else if (remaining < 0) {
+      final excess = -remaining;
+      addRowTwoCols(prevDebt > 0 ? 'مخصوم من الرصيد :' : 'المسترجع (الباقي) :', '${_money(excess)} دج');
+    }
+
+    final newSolde = prevDebt + remaining;
+    if (prevDebt > 0 || newSolde > 0 || newSolde < 0) {
+      addLine('================================', alignCenter: true);
+      addLine('حساب الزبون', alignCenter: true, bold: true);
+      addRowTwoCols('الرصيد السابق :', '${_money(prevDebt)} دج');
+      addRowTwoCols('الرصيد الجديد :', '${_money(newSolde)} دج');
+      addLine('================================', alignCenter: true);
+    } else {
+      addLine(dashLine, alignCenter: true);
+    }
+
+    // ── التذييل ──
+    addLine('شكراً لثقتكم بنا', alignCenter: true, bold: true);
+    addLine('الهاتف: 0666629473', alignCenter: true);
+
+    bytes.addAll([0x1B, 0x64, 0x03]); // Feed 3 lines
+    bytes.addAll([0x1D, 0x56, 0x42, 0x00]); // Full Cut
+
+    return bytes;
+  }
+
+  /// مساعد لاختبار بناء الوصل العربي المباشر بدون طابعة
+  static List<int> buildArabicEscPosReceiptForTest({
+    required Order order,
+    required String customerName,
+    required String customerPhone,
+    required double total,
+    required double paid,
+    required double prevDebt,
+  }) {
+    return _buildArabicEscPosReceipt(
+      order: order,
+      customerName: customerName,
+      customerPhone: customerPhone,
+      total: total,
+      paid: paid,
+      prevDebt: prevDebt,
+    );
+  }
+
   // ══════════════════════════════════════════════════════
   //  ✅ Main print function
   // ══════════════════════════════════════════════════════
@@ -732,8 +918,10 @@ class PrinterService {
 
       List<int> bytes = [];
       bool asImage = false;
-      try {
-        if (language == 'ar' || useImageReceipt) {
+
+      // إذا تم تفعيل useImageReceipt صراحة للطباعة كصورة، نستخدم Raster
+      if (useImageReceipt) {
+        try {
           final raster = await ReceiptRenderer.buildRaster(
             order: order,
             customerName: customerName,
@@ -746,22 +934,35 @@ class PrinterService {
           );
           bytes = [...g.reset(), ...raster, ...g.feed(3), ...g.cut()];
           asImage = true;
+        } catch (e) {
+          debugPrint('ℹ️ Raster receipt build fallback: $e');
         }
-      } catch (e) {
-        debugPrint('ℹ️ Raster receipt build fallback: $e');
       }
 
       if (!asImage) {
-        bytes += _buildPreviewStyleReceipt(
-          g: g,
-          order: order,
-          customerName: customerName,
-          customerPhone: customerPhone,
-          total: orderTotal,
-          paid: amountPaid ?? order.paidAmount,
-          prevDebt: customerDebtBalance ?? 0,
-          language: language,
-        );
+        if (language == 'ar') {
+          // ✅ النص العربي المباشر عبر ESC/POS وكود بيج 22 (عالي السرعة)
+          bytes = _buildArabicEscPosReceipt(
+            order: order,
+            customerName: customerName,
+            customerPhone: customerPhone,
+            total: orderTotal,
+            paid: amountPaid ?? order.paidAmount,
+            prevDebt: customerDebtBalance ?? 0,
+          );
+        } else {
+          // ✅ الوصل الفرنسي النصي دون أي تغيير
+          bytes = _buildPreviewStyleReceipt(
+            g: g,
+            order: order,
+            customerName: customerName,
+            customerPhone: customerPhone,
+            total: orderTotal,
+            paid: amountPaid ?? order.paidAmount,
+            prevDebt: customerDebtBalance ?? 0,
+            language: language,
+          );
+        }
       }
 
       debugPrint('📦 Receipt size: ${bytes.length} bytes (image: $asImage)');
