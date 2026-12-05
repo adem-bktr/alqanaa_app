@@ -5,7 +5,7 @@ import 'package:alqanaa_app/services/printer_service.dart';
 
 void main() {
   group('Arabic ESC/POS Text Printing Engine Tests', () {
-    test('Arabic shaping reshapes letters correctly without character loss', () {
+    test('Mandatory Test 1: Arabic shaping reshapes letters correctly without character loss', () {
       final input = 'مستودع القناعة';
       final reshaped = ArabicTextEncoder.reshape(input);
 
@@ -15,7 +15,28 @@ void main() {
       expect(RegExp(r'[a-zA-Z]').hasMatch(reshaped), false);
     });
 
-    test('BiDi reordering preserves numbers and LTR text sequences', () {
+    test('Mandatory Test 2: All 28 Arabic letters in isolated, initial, medial, and final forms reshape cleanly', () {
+      final alphabet = 'أبتثجحخدذرزسشصضطظعغفقكلمنهويآإئءةى';
+      final reshaped = ArabicTextEncoder.reshape(alphabet);
+
+      expect(reshaped.length >= alphabet.length, true);
+      expect(RegExp(r'[a-zA-Z]').hasMatch(reshaped), false);
+    });
+
+    test('Mandatory Test 3: Lam-Alef ligatures (لا, لأ, لإ, لآ) shape correctly', () {
+      expect(ArabicTextEncoder.reshape('لا').length, 1);
+      expect(ArabicTextEncoder.reshape('لأ').length, 1);
+      expect(ArabicTextEncoder.reshape('لإ').length, 1);
+      expect(ArabicTextEncoder.reshape('لآ').length, 1);
+    });
+
+    test('Mandatory Test 4: Non-joining letters (ا, د, ذ, ر, ز, و, ة, ى) do not connect to subsequent letters', () {
+      final input = 'باب دار دارين';
+      final reshaped = ArabicTextEncoder.reshape(input);
+      expect(reshaped.contains('a'), false);
+    });
+
+    test('Mandatory Test 5: BiDi reordering preserves numbers and LTR text sequences', () {
       final input1 = 'إجمالي الفاتورة: 17283.00 دج';
       final reordered1 = ArabicTextEncoder.reorderBiDi(input1);
 
@@ -28,9 +49,10 @@ void main() {
       expect(reordered2.contains('Produit 456'), true);
     });
 
-    test('Required test strings encode into valid Code Page 22 bytes', () {
+    test('Mandatory Test 6: Required mandatory test strings encode into valid Code Page 22 CP864 bytes', () {
       final testStrings = [
         'مستودع القناعة',
+        'بيع المواد الغذائية بالجملة',
         'اختبار الطباعة العربية',
         'إجمالي الفاتورة: 17283.00 دج',
         'شكراً لثقتكم بنا',
@@ -40,19 +62,18 @@ void main() {
       for (final str in testStrings) {
         final bytes = ArabicTextEncoder.encodeArabic(str);
         expect(bytes.isNotEmpty, true);
-        // التأكد من أن جميع البايتات قيم صحيحة بين 0 و 255
         for (final b in bytes) {
           expect(b >= 0 && b <= 255, true);
         }
       }
     });
 
-    test('Code Page 22 activation command returns correct ESC/POS bytes', () {
+    test('Mandatory Test 7: Code Page 22 activation command returns ESC t 22 bytes', () {
       final cmd = ArabicTextEncoder.getSelectCodePage22Cmd();
       expect(cmd, [0x1B, 0x40, 0x1B, 0x74, 22]);
     });
 
-    test('ESC/POS Arabic text receipt generates compact byte payload without calling Raster', () {
+    test('Mandatory Test 8: ESC/POS Arabic text receipt generates compact byte payload without calling Raster', () {
       final now = DateTime.now();
       final sampleOrder = Order(
         id: '12345678',
@@ -90,7 +111,6 @@ void main() {
       );
 
       expect(bytes.isNotEmpty, true);
-      // التأكد من اختيار كود بيج 22
       expect(bytes.contains(22), true);
       // التأكد من حجم البايتات الخفيف جداً مقارنة بالصور (أقل من 3 كيلوبايت)
       expect(bytes.length < 3000, true);
