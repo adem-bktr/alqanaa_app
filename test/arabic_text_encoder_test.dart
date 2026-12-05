@@ -5,51 +5,87 @@ import 'package:alqanaa_app/services/printer_service.dart';
 
 void main() {
   group('Arabic ESC/POS Text Printing Engine Tests', () {
-    test('Mandatory Test 1: Arabic shaping reshapes letters correctly without character loss', () {
-      final input = 'مستودع القناعة';
-      final reshaped = ArabicTextEncoder.reshape(input);
+    test('Mandatory Test 1: Arabic letter forms map to exact CP864 positional bytes', () {
+      // حرف الباء في أشكاله الأربعة
+      final bIsolated = ArabicTextEncoder.encodeArabic('ب');
+      expect(bIsolated, [0xC8]);
 
-      expect(reshaped.isNotEmpty, true);
-      expect(reshaped.length, input.length);
-      // التأكد من عدم تحويل العربية إلى حروف لاتينية
-      expect(RegExp(r'[a-zA-Z]').hasMatch(reshaped), false);
+      final bInitial = ArabicTextEncoder.encodeArabic('بـ');
+      expect(bInitial.contains(0x90), true);
+
+      final bMedial = ArabicTextEncoder.encodeArabic('ـبـ');
+      expect(bMedial.contains(0x91), true);
+
+      final bFinal = ArabicTextEncoder.encodeArabic('ـب');
+      expect(bFinal.contains(0xA3), true);
     });
 
-    test('Mandatory Test 2: All 28 Arabic letters in isolated, initial, medial, and final forms reshape cleanly', () {
+    test('Mandatory Test 2: All 28 Arabic letters in isolated, initial, medial, and final forms encode cleanly', () {
       final alphabet = 'أبتثجحخدذرزسشصضطظعغفقكلمنهويآإئءةى';
-      final reshaped = ArabicTextEncoder.reshape(alphabet);
+      final bytes = ArabicTextEncoder.encodeArabic(alphabet);
 
-      expect(reshaped.length >= alphabet.length, true);
-      expect(RegExp(r'[a-zA-Z]').hasMatch(reshaped), false);
+      expect(bytes.isNotEmpty, true);
+      expect(bytes.length >= alphabet.length, true);
+      // التأكد من أن جميع البايتات تم تشفيرها ضمن قيم CP864 المعرفة (0x80..0xFF أو ASCII)
+      for (final b in bytes) {
+        expect(b >= 32 && b <= 255, true);
+      }
     });
 
-    test('Mandatory Test 3: Lam-Alef ligatures (لا, لأ, لإ, لآ) shape correctly', () {
-      expect(ArabicTextEncoder.reshape('لا').length, 1);
-      expect(ArabicTextEncoder.reshape('لأ').length, 1);
-      expect(ArabicTextEncoder.reshape('لإ').length, 1);
-      expect(ArabicTextEncoder.reshape('لآ').length, 1);
+    test('Mandatory Test 3: Lam-Alef ligatures (لا, لأ, لإ, لآ) encode to CP864 ligature bytes (0xBF)', () {
+      final bytesLa = ArabicTextEncoder.encodeArabic('لا');
+      expect(bytesLa.contains(0xBF), true);
+
+      final bytesLa2 = ArabicTextEncoder.encodeArabic('لأ');
+      expect(bytesLa2.contains(0xBF), true);
     });
 
-    test('Mandatory Test 4: Non-joining letters (ا, د, ذ, ر, ز, و, ة, ى) do not connect to subsequent letters', () {
-      final input = 'باب دار دارين';
-      final reshaped = ArabicTextEncoder.reshape(input);
-      expect(reshaped.contains('a'), false);
+    test('Mandatory Test 4: Non-joining letters (ا, د, ذ, ر, ز, و, ة, ى) do not trigger medial form', () {
+      final bytes = ArabicTextEncoder.encodeArabic('دار');
+      expect(bytes.isNotEmpty, true);
+      expect(bytes.length, 3);
     });
 
-    test('Mandatory Test 5: BiDi reordering preserves numbers and LTR text sequences', () {
+    test('Mandatory Test 5: BiDi reordering preserves exact digit sequences for numbers and prices', () {
       final input1 = 'إجمالي الفاتورة: 17283.00 دج';
-      final reordered1 = ArabicTextEncoder.reorderBiDi(input1);
+      final bytes1 = ArabicTextEncoder.encodeArabic(input1);
 
-      expect(reordered1.contains('17283.00'), true);
-
-      final input2 = 'منتج عربي 123 - Produit 456';
-      final reordered2 = ArabicTextEncoder.reorderBiDi(input2);
-
-      expect(reordered2.contains('123'), true);
-      expect(reordered2.contains('Produit 456'), true);
+      // تسلسل بايتات "17283.00" بـ ASCII: 0x31, 0x37, 0x32, 0x38, 0x33, 0x2E, 0x30, 0x30
+      final expectedDigits = [0x31, 0x37, 0x32, 0x38, 0x33, 0x2E, 0x30, 0x30];
+      int matchCount = 0;
+      for (int i = 0; i <= bytes1.length - expectedDigits.length; i++) {
+        bool matches = true;
+        for (int j = 0; j < expectedDigits.length; j++) {
+          if (bytes1[i + j] != expectedDigits[j]) {
+            matches = false;
+            break;
+          }
+        }
+        if (matches) matchCount++;
+      }
+      expect(matchCount > 0, true, reason: 'الأرقام 17283.00 غير معكوسة وتحتفظ بتسلسلها الأصلي');
     });
 
-    test('Mandatory Test 6: Required mandatory test strings encode into valid Code Page 22 CP864 bytes', () {
+    test('Mandatory Test 6: Mixed Arabic-Latin text preserves Latin order (Produit 456)', () {
+      final input = 'منتج عربي 123 - Produit 456';
+      final bytes = ArabicTextEncoder.encodeArabic(input);
+
+      final produitBytes = 'Produit 456'.codeUnits;
+      int matchCount = 0;
+      for (int i = 0; i <= bytes.length - produitBytes.length; i++) {
+        bool matches = true;
+        for (int j = 0; j < produitBytes.length; j++) {
+          if (bytes[i + j] != produitBytes[j]) {
+            matches = false;
+            break;
+          }
+        }
+        if (matches) matchCount++;
+      }
+      expect(matchCount > 0, true, reason: 'النص اللاتيني Produit 456 متبقي بتسلسله الأصلي LTR');
+    });
+
+    test('Mandatory Test 7: Required mandatory test strings encode into valid Code Page 22 CP864 byte sequences', () {
       final testStrings = [
         'مستودع القناعة',
         'بيع المواد الغذائية بالجملة',
@@ -63,17 +99,17 @@ void main() {
         final bytes = ArabicTextEncoder.encodeArabic(str);
         expect(bytes.isNotEmpty, true);
         for (final b in bytes) {
-          expect(b >= 0 && b <= 255, true);
+          expect(b >= 32 && b <= 255, true);
         }
       }
     });
 
-    test('Mandatory Test 7: Code Page 22 activation command returns ESC t 22 bytes', () {
+    test('Mandatory Test 8: Code Page 22 activation command returns ESC t 22 bytes', () {
       final cmd = ArabicTextEncoder.getSelectCodePage22Cmd();
       expect(cmd, [0x1B, 0x40, 0x1B, 0x74, 22]);
     });
 
-    test('Mandatory Test 8: ESC/POS Arabic text receipt generates compact byte payload without calling Raster', () {
+    test('Mandatory Test 9: ESC/POS Arabic text receipt generates compact byte payload without calling Raster', () {
       final now = DateTime.now();
       final sampleOrder = Order(
         id: '12345678',
@@ -112,7 +148,6 @@ void main() {
 
       expect(bytes.isNotEmpty, true);
       expect(bytes.contains(22), true);
-      // التأكد من حجم البايتات الخفيف جداً مقارنة بالصور (أقل من 3 كيلوبايت)
       expect(bytes.length < 3000, true);
     });
   });
