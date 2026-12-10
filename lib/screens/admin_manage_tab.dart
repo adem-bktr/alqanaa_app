@@ -142,6 +142,13 @@ extension AdminManageTabX on _AdminScreenState {
       child: Column(
         children: [
           _SectionAnimator(
+            delay: 50,
+            child: _buildCard(
+                isDark: isDark,
+                child: _buildPurchasesQuickCard(isDark)),
+          ),
+          const SizedBox(height: 12),
+          _SectionAnimator(
             delay: 100,
             child: _buildCard(
                 isDark: isDark,
@@ -183,6 +190,62 @@ extension AdminManageTabX on _AdminScreenState {
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildPurchasesQuickCard(bool isDark) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _buildSectionHeader(Icons.shopping_bag_rounded, 'قسم المشتريات والموردين'),
+        const SizedBox(height: 12),
+        const Text(
+          'تسجيل مشتريات المنتجات، متابعة أرصدة الموردين، وإصدار وصولات الشراء مع التحديث التلقائي للمخزون.',
+          style: TextStyle(fontSize: 12, color: Colors.grey),
+        ),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            Expanded(
+              child: ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF2E7D32),
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                ),
+                icon: const Icon(Icons.people_alt_rounded, size: 18),
+                label: const Text('سجل الموردين'),
+                onPressed: () {
+                  Navigator.push(
+                    context,
+                    SlidePageRoute(page: const SuppliersScreen()),
+                  );
+                },
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: const Color(0xFF2E7D32),
+                  side: const BorderSide(color: Color(0xFF2E7D32)),
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                ),
+                icon: const Icon(Icons.add_shopping_cart, size: 18),
+                label: const Text('وصل شراء جديد'),
+                onPressed: () {
+                  Navigator.push(
+                    context,
+                    SlidePageRoute(page: const CreatePurchaseInvoiceScreen()),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ],
     );
   }
 

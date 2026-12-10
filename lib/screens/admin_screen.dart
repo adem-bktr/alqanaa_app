@@ -13,9 +13,12 @@ import '../services/printer_service.dart';
 import '../services/notification_service.dart';
 import '../utils/converters.dart';
 import '../utils/order_helpers.dart';
+import '../utils/page_transitions.dart';
 import '../widgets/receipt_preview_dialog.dart';
 import 'stats_screen.dart';
 import 'inventory_screen.dart';
+import 'suppliers_screen.dart';
+import 'create_purchase_invoice_screen.dart';
 
 part 'admin_manage_tab.dart';
 part 'admin_users_tab.dart';
@@ -2591,6 +2594,11 @@ class _AdminScreenState extends State<AdminScreen>
           },
         ),
         actions: [
+          IconButton(
+            icon: const Icon(Icons.shopping_bag_outlined, color: Colors.white),
+            tooltip: 'المشتريات والموردين',
+            onPressed: () => Navigator.push(context, SlidePageRoute(page: const SuppliersScreen())),
+          ),
           IconButton(
             icon: const Icon(Icons.campaign_rounded, color: Colors.white),
             tooltip: 'إرسال إشعار تذكيري',

@@ -1,6 +1,7 @@
 import 'dart:io' show File;
 import 'dart:convert' show utf8, jsonEncode, jsonDecode;
 import 'dart:typed_data';
+import 'dart:math' as math;
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:cloud_functions/cloud_functions.dart';
@@ -1830,6 +1831,272 @@ class DataService {
     await _db.collection('supplier_mappings').doc(supplierText).set({
       'productId': productId,
       'updatedAt': FieldValue.serverTimestamp(),
+    });
+  }
+
+  // ══════════════════════════════════════════════════════════
+  //   📦 نظام المشتريات وإدارة الموردين
+  // ══════════════════════════════════════════════════════════
+  static Future<List<app_models.SupplierModel>> getSuppliers({bool includeArchived = false}) async {
+    final q = includeArchived
+        ? _db.collection('suppliers')
+        : _db.collection('suppliers').where('isArchived', isEqualTo: false);
+    final snap = await _getQ(q);
+    final list = snap.docs.map((doc) => app_models.SupplierModel.fromJson(doc.data())).toList();
+    list.sort((a, b) => a.name.compareTo(b.name));
+    return list;
+  }
+
+  static Stream<List<app_models.SupplierModel>> getSuppliersStream({bool includeArchived = false}) {
+    final q = includeArchived
+        ? _db.collection('suppliers')
+        : _db.collection('suppliers').where('isArchived', isEqualTo: false);
+    return q.snapshots().map((snap) {
+      final list = snap.docs.map((doc) => app_models.SupplierModel.fromJson(doc.data())).toList();
+      list.sort((a, b) => a.name.compareTo(b.name));
+      return list;
+    });
+  }
+
+  static Future<app_models.SupplierModel?> getSupplierById(String supplierId) async {
+    if (supplierId.isEmpty) return null;
+    final doc = await _getDocBounded(_db.collection('suppliers').doc(supplierId));
+    if (!doc.exists || doc.data() == null) return null;
+    return app_models.SupplierModel.fromJson(doc.data()!);
+  }
+
+  static Future<void> saveSupplier(app_models.SupplierModel supplier) async {
+    final ref = _db.collection('suppliers').doc(supplier.id);
+    final data = supplier.toJson();
+    data['createdAt'] = FieldValue.serverTimestamp();
+    data['updatedAt'] = FieldValue.serverTimestamp();
+    await ref.set(data);
+  }
+
+  static Future<void> updateSupplierInfo(app_models.SupplierModel supplier) async {
+    final ref = _db.collection('suppliers').doc(supplier.id);
+    await ref.update({
+      'name': supplier.name,
+      'phone': supplier.phone,
+      'notes': supplier.notes,
+      'updatedAt': FieldValue.serverTimestamp(),
+    });
+  }
+
+  static Future<void> archiveSupplier(String supplierId) async {
+    final ref = _db.collection('suppliers').doc(supplierId);
+    await ref.update({
+      'isArchived': true,
+      'updatedAt': FieldValue.serverTimestamp(),
+    });
+  }
+
+  /// ✅ حفظ وصل الشراء: إضافة المخزون مباشرة حصانة ضد التزامن + تحديث حساب المورد دون إضرار بحسابات الزبائن
+  static Future<void> savePurchaseInvoice(app_models.PurchaseInvoice invoice) async {
+    final invoiceRef = _db.collection('purchases').doc(invoice.id);
+    final supplierRef = _db.collection('suppliers').doc(invoice.supplierId);
+
+    await _db.runTransaction((transaction) async {
+      final invDoc = await transaction.get(invoiceRef);
+      if (invDoc.exists) {
+        debugPrint('⚠️ وصل الشراء محفوظ مسبقاً (${invoice.id}) — تم تخطي التكرار');
+        return;
+      }
+
+      // 1. تحديث المخزون لكل منتج
+      for (final item in invoice.items) {
+        final pid = item['productId']?.toString() ?? '';
+        if (pid.isEmpty) continue;
+        final qty = toDouble(item['quantity']);
+        final isCarton = item['isCarton'] == true;
+        final isWeighed = item['isWeighed'] == true;
+        final unitsPerCarton = toInt(item['unitsPerCarton'] ?? 1);
+
+        double pieces = isWeighed
+            ? qty
+            : (isCarton ? (qty * (unitsPerCarton > 0 ? unitsPerCarton : 1)) : qty);
+
+        final pRef = _db.collection('products').doc(pid);
+        final pDoc = await transaction.get(pRef);
+        if (pDoc.exists) {
+          final currentStock = toDouble(pDoc.data()?['stockQuantity']);
+          transaction.update(pRef, {
+            'stockQuantity': currentStock + pieces,
+          });
+        }
+      }
+
+      // 2. تحديث رصيد المورد
+      final supDoc = await transaction.get(supplierRef);
+      if (supDoc.exists) {
+        final curPurchases = toDouble(supDoc.data()?['totalPurchases']);
+        final curPaid = toDouble(supDoc.data()?['totalPaid']);
+        final curRemaining = toDouble(supDoc.data()?['totalRemaining']);
+
+        transaction.update(supplierRef, {
+          'totalPurchases': curPurchases + invoice.total,
+          'totalPaid': curPaid + invoice.paidAmount,
+          'totalRemaining': curRemaining + invoice.remainingAmount,
+          'updatedAt': FieldValue.serverTimestamp(),
+        });
+      }
+
+      // 3. حفظ وصل الشراء
+      final invData = invoice.toJson();
+      invData['createdAt'] = FieldValue.serverTimestamp();
+      invData['updatedAt'] = FieldValue.serverTimestamp();
+      transaction.set(invoiceRef, invData);
+
+      // 4. إذا كان هناك مبلغ مدفوع، سجل تسديد في سجل تسديدات المورد
+      if (invoice.paidAmount > 0) {
+        final payRef = _db.collection('supplier_payments').doc();
+        transaction.set(payRef, {
+          'id': payRef.id,
+          'supplierId': invoice.supplierId,
+          'purchaseInvoiceId': invoice.id,
+          'type': 'payment',
+          'amount': invoice.paidAmount,
+          'paymentMethod': 'cash',
+          'note': 'دفعة مع وصل الشراء #${invoice.shortId}',
+          'createdAt': FieldValue.serverTimestamp(),
+        });
+      }
+    });
+  }
+
+  /// ✅ إلغاء وصل الشراء وعكس التأثير المخزني والمالي حصانة ضد التزامن
+  static Future<void> cancelPurchaseInvoice(app_models.PurchaseInvoice invoice) async {
+    final invoiceRef = _db.collection('purchases').doc(invoice.id);
+    final supplierRef = _db.collection('suppliers').doc(invoice.supplierId);
+
+    await _db.runTransaction((transaction) async {
+      final invDoc = await transaction.get(invoiceRef);
+      if (!invDoc.exists) throw Exception('وصل الشراء غير موجود');
+      final currentStatus = (invDoc.data()?['status'] ?? 'active').toString();
+      if (currentStatus == 'cancelled') return;
+
+      // 1. خصم الكميات التي أضيفت من المخزن
+      for (final item in invoice.items) {
+        final pid = item['productId']?.toString() ?? '';
+        if (pid.isEmpty) continue;
+        final qty = toDouble(item['quantity']);
+        final isCarton = item['isCarton'] == true;
+        final isWeighed = item['isWeighed'] == true;
+        final unitsPerCarton = toInt(item['unitsPerCarton'] ?? 1);
+
+        double pieces = isWeighed
+            ? qty
+            : (isCarton ? (qty * (unitsPerCarton > 0 ? unitsPerCarton : 1)) : qty);
+
+        final pRef = _db.collection('products').doc(pid);
+        final pDoc = await transaction.get(pRef);
+        if (pDoc.exists) {
+          final currentStock = toDouble(pDoc.data()?['stockQuantity']);
+          transaction.update(pRef, {
+            'stockQuantity': math.max(0.0, currentStock - pieces),
+          });
+        }
+      }
+
+      // 2. عكس التأثير المالي على المورد
+      final supDoc = await transaction.get(supplierRef);
+      if (supDoc.exists) {
+        final curPurchases = toDouble(supDoc.data()?['totalPurchases']);
+        final curPaid = toDouble(supDoc.data()?['totalPaid']);
+        final curRemaining = toDouble(supDoc.data()?['totalRemaining']);
+
+        transaction.update(supplierRef, {
+          'totalPurchases': math.max(0.0, curPurchases - invoice.total),
+          'totalPaid': math.max(0.0, curPaid - invoice.paidAmount),
+          'totalRemaining': math.max(0.0, curRemaining - invoice.remainingAmount),
+          'updatedAt': FieldValue.serverTimestamp(),
+        });
+      }
+
+      // 3. تحديث حالة الوصل إلى cancelled
+      transaction.update(invoiceRef, {
+        'status': 'cancelled',
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+    });
+  }
+
+  /// ✅ إضافة تسديد للمورد وتحديث رصيده حصانة ضد التزامن
+  static Future<void> addSupplierPayment({
+    required String supplierId,
+    required double amount,
+    String? purchaseInvoiceId,
+    String paymentMethod = 'cash',
+    String note = '',
+  }) async {
+    if (amount <= 0 || supplierId.isEmpty) return;
+    final supplierRef = _db.collection('suppliers').doc(supplierId);
+    final payRef = _db.collection('supplier_payments').doc();
+
+    await _db.runTransaction((transaction) async {
+      final supDoc = await transaction.get(supplierRef);
+      if (!supDoc.exists) throw Exception('المورد غير موجود');
+
+      final curPaid = toDouble(supDoc.data()?['totalPaid']);
+      final curRemaining = toDouble(supDoc.data()?['totalRemaining']);
+
+      transaction.update(supplierRef, {
+        'totalPaid': curPaid + amount,
+        'totalRemaining': curRemaining - amount,
+        'updatedAt': FieldValue.serverTimestamp(),
+      });
+
+      transaction.set(payRef, {
+        'id': payRef.id,
+        'supplierId': supplierId,
+        'purchaseInvoiceId': purchaseInvoiceId,
+        'type': 'payment',
+        'amount': amount,
+        'paymentMethod': paymentMethod,
+        'note': note,
+        'createdAt': FieldValue.serverTimestamp(),
+      });
+    });
+  }
+
+  static Stream<List<app_models.PurchaseInvoice>> getPurchaseInvoicesStream({String? supplierId}) {
+    Query<Map<String, dynamic>> q = _db.collection('purchases');
+    if (supplierId != null && supplierId.isNotEmpty) {
+      q = q.where('supplierId', isEqualTo: supplierId);
+    }
+    return q.snapshots().map((snap) {
+      final list = snap.docs
+          .map((doc) => app_models.PurchaseInvoice.fromJson(doc.data()))
+          .toList();
+      list.sort((a, b) => (b.createdAt ?? DateTime.now()).compareTo(a.createdAt ?? DateTime.now()));
+      return list;
+    });
+  }
+
+  static Future<List<app_models.PurchaseInvoice>> getPurchaseInvoices({String? supplierId}) async {
+    Query<Map<String, dynamic>> q = _db.collection('purchases');
+    if (supplierId != null && supplierId.isNotEmpty) {
+      q = q.where('supplierId', isEqualTo: supplierId);
+    }
+    final snap = await _getQ(q);
+    final list = snap.docs
+        .map((doc) => app_models.PurchaseInvoice.fromJson(doc.data()))
+        .toList();
+    list.sort((a, b) => (b.createdAt ?? DateTime.now()).compareTo(a.createdAt ?? DateTime.now()));
+    return list;
+  }
+
+  static Stream<List<app_models.SupplierPaymentTransaction>> getSupplierPaymentsStream(String supplierId) {
+    return _db
+        .collection('supplier_payments')
+        .where('supplierId', isEqualTo: supplierId)
+        .snapshots()
+        .map((snap) {
+      final list = snap.docs
+          .map((doc) => app_models.SupplierPaymentTransaction.fromJson(doc.data()))
+          .toList();
+      list.sort((a, b) => (b.createdAt ?? DateTime.now()).compareTo(a.createdAt ?? DateTime.now()));
+      return list;
     });
   }
 }

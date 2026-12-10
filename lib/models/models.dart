@@ -966,3 +966,268 @@ class DebtTransactionModel {
   @override
   int get hashCode => id.hashCode;
 }
+
+// ══════════════════════════════════════════════════════════
+//   ✅ SupplierModel — إدارة الموردين
+// ══════════════════════════════════════════════════════════
+class SupplierModel {
+  final String id;
+  final String name;
+  final String phone;
+  final String notes;
+  final double totalPurchases;  // إجمالي المشتريات
+  final double totalPaid;       // إجمالي المدفوع
+  final double totalRemaining;  // إجمالي المتبقي / الدين للمورد
+  final bool isArchived;
+  final DateTime? createdAt;
+  final DateTime? updatedAt;
+
+  SupplierModel({
+    required this.id,
+    required this.name,
+    this.phone = '',
+    this.notes = '',
+    this.totalPurchases = 0,
+    this.totalPaid = 0,
+    this.totalRemaining = 0,
+    this.isArchived = false,
+    this.createdAt,
+    this.updatedAt,
+  });
+
+  bool get hasRemainingDebt => totalRemaining > 0;
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'name': name,
+    'phone': phone,
+    'notes': notes,
+    'totalPurchases': totalPurchases,
+    'totalPaid': totalPaid,
+    'totalRemaining': totalRemaining,
+    'isArchived': isArchived,
+    'createdAt': createdAt,
+    'updatedAt': updatedAt,
+  };
+
+  factory SupplierModel.fromJson(Map<String, dynamic> json) => SupplierModel(
+    id: _s(json['id']),
+    name: _s(json['name']),
+    phone: _s(json['phone']),
+    notes: _s(json['notes']),
+    totalPurchases: _d(json['totalPurchases']),
+    totalPaid: _d(json['totalPaid']),
+    totalRemaining: _d(json['totalRemaining']),
+    isArchived: _b(json['isArchived']),
+    createdAt: _dt(json['createdAt']),
+    updatedAt: _dt(json['updatedAt']),
+  );
+
+  SupplierModel copyWith({
+    String? name,
+    String? phone,
+    String? notes,
+    double? totalPurchases,
+    double? totalPaid,
+    double? totalRemaining,
+    bool? isArchived,
+    DateTime? updatedAt,
+  }) =>
+      SupplierModel(
+        id: id,
+        name: name ?? this.name,
+        phone: phone ?? this.phone,
+        notes: notes ?? this.notes,
+        totalPurchases: totalPurchases ?? this.totalPurchases,
+        totalPaid: totalPaid ?? this.totalPaid,
+        totalRemaining: totalRemaining ?? this.totalRemaining,
+        isArchived: isArchived ?? this.isArchived,
+        createdAt: createdAt,
+        updatedAt: updatedAt ?? this.updatedAt,
+      );
+
+  @override
+  bool operator ==(Object other) =>
+      other is SupplierModel && other.id == id;
+
+  @override
+  int get hashCode => id.hashCode;
+}
+
+// ══════════════════════════════════════════════════════════
+//   ✅ PurchaseInvoice — وصل شراء من مورد
+// ══════════════════════════════════════════════════════════
+class PurchaseInvoice {
+  final String id;
+  final String invoiceNumber;
+  final String supplierId;
+  final String supplierName;
+  final String supplierPhone;
+  final String date;
+  final List<Map<String, dynamic>> items;
+  final double total;
+  final double paidAmount;
+  final double remainingAmount;
+  final String notes;
+  final String status; // 'active', 'cancelled', 'edited'
+  final DateTime? createdAt;
+  final DateTime? updatedAt;
+
+  PurchaseInvoice({
+    required this.id,
+    required this.invoiceNumber,
+    required this.supplierId,
+    required this.supplierName,
+    this.supplierPhone = '',
+    required this.date,
+    required this.items,
+    required this.total,
+    this.paidAmount = 0,
+    this.remainingAmount = 0,
+    this.notes = '',
+    this.status = 'active',
+    this.createdAt,
+    this.updatedAt,
+  });
+
+  bool get isActive => status == 'active';
+  bool get isCancelled => status == 'cancelled';
+  String get shortId => id.length > 6 ? id.substring(id.length - 6) : id;
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'invoiceNumber': invoiceNumber,
+    'supplierId': supplierId,
+    'supplierName': supplierName,
+    'supplierPhone': supplierPhone,
+    'date': date,
+    'items': items,
+    'total': total,
+    'paidAmount': paidAmount,
+    'remainingAmount': remainingAmount,
+    'notes': notes,
+    'status': status,
+    'createdAt': createdAt,
+    'updatedAt': updatedAt,
+  };
+
+  factory PurchaseInvoice.fromJson(Map<String, dynamic> json) {
+    final list = <Map<String, dynamic>>[];
+    final raw = json['items'];
+    if (raw is List) {
+      for (final e in raw) {
+        if (e is Map) list.add(Map<String, dynamic>.from(e));
+      }
+    }
+    final created = _dt(json['createdAt']);
+    String dateStr = _s(json['date']);
+    if (dateStr.trim().isEmpty && created != null) dateStr = fmtDate(created);
+
+    return PurchaseInvoice(
+      id: _s(json['id']),
+      invoiceNumber: _s(json['invoiceNumber']).isEmpty ? _s(json['id']) : _s(json['invoiceNumber']),
+      supplierId: _s(json['supplierId']),
+      supplierName: _s(json['supplierName']),
+      supplierPhone: _s(json['supplierPhone']),
+      date: dateStr,
+      items: list,
+      total: _d(json['total']),
+      paidAmount: _d(json['paidAmount']),
+      remainingAmount: _d(json['remainingAmount']),
+      notes: _s(json['notes']),
+      status: _s(json['status']).isEmpty ? 'active' : _s(json['status']),
+      createdAt: created,
+      updatedAt: _dt(json['updatedAt']),
+    );
+  }
+
+  PurchaseInvoice copyWith({
+    String? supplierName,
+    String? supplierPhone,
+    List<Map<String, dynamic>>? items,
+    double? total,
+    double? paidAmount,
+    double? remainingAmount,
+    String? notes,
+    String? status,
+    DateTime? updatedAt,
+  }) =>
+      PurchaseInvoice(
+        id: id,
+        invoiceNumber: invoiceNumber,
+        supplierId: supplierId,
+        supplierName: supplierName ?? this.supplierName,
+        supplierPhone: supplierPhone ?? this.supplierPhone,
+        date: date,
+        items: items ?? this.items,
+        total: total ?? this.total,
+        paidAmount: paidAmount ?? this.paidAmount,
+        remainingAmount: remainingAmount ?? this.remainingAmount,
+        notes: notes ?? this.notes,
+        status: status ?? this.status,
+        createdAt: createdAt,
+        updatedAt: updatedAt ?? this.updatedAt,
+      );
+
+  @override
+  bool operator ==(Object other) =>
+      other is PurchaseInvoice && other.id == id;
+
+  @override
+  int get hashCode => id.hashCode;
+}
+
+// ══════════════════════════════════════════════════════════
+//   ✅ SupplierPaymentTransaction — سجل تسديدات الموردين
+// ══════════════════════════════════════════════════════════
+class SupplierPaymentTransaction {
+  final String id;
+  final String supplierId;
+  final String? purchaseInvoiceId;
+  final String type; // 'payment', 'charge', 'refund'
+  final double amount;
+  final String paymentMethod;
+  final String note;
+  final DateTime? createdAt;
+
+  SupplierPaymentTransaction({
+    required this.id,
+    required this.supplierId,
+    this.purchaseInvoiceId,
+    this.type = 'payment',
+    required this.amount,
+    this.paymentMethod = 'cash',
+    this.note = '',
+    this.createdAt,
+  });
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'supplierId': supplierId,
+    'purchaseInvoiceId': purchaseInvoiceId,
+    'type': type,
+    'amount': amount,
+    'paymentMethod': paymentMethod,
+    'note': note,
+    'createdAt': createdAt,
+  };
+
+  factory SupplierPaymentTransaction.fromJson(Map<String, dynamic> json) =>
+      SupplierPaymentTransaction(
+        id: _s(json['id']),
+        supplierId: _s(json['supplierId']),
+        purchaseInvoiceId: json['purchaseInvoiceId'] != null ? _s(json['purchaseInvoiceId']) : null,
+        type: _s(json['type']).isEmpty ? 'payment' : _s(json['type']),
+        amount: _d(json['amount']),
+        paymentMethod: _s(json['paymentMethod']).isEmpty ? 'cash' : _s(json['paymentMethod']),
+        note: _s(json['note']),
+        createdAt: _dt(json['createdAt']),
+      );
+
+  @override
+  bool operator ==(Object other) =>
+      other is SupplierPaymentTransaction && other.id == id;
+
+  @override
+  int get hashCode => id.hashCode;
+}

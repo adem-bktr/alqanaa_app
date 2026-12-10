@@ -18,6 +18,19 @@ void main() {
 
       final bFinal = ArabicTextEncoder.encodeArabic('ـب');
       expect(bFinal.contains(0xA3), true);
+
+      // حرف النون في أشكاله
+      final nIsolated = ArabicTextEncoder.encodeArabic('ن');
+      expect(nIsolated, [0xEA]);
+
+      final nInitial = ArabicTextEncoder.encodeArabic('نـ');
+      expect(nInitial.contains(0xE8), true);
+
+      final nMedial = ArabicTextEncoder.encodeArabic('ـنـ');
+      expect(nMedial.contains(0xEF), true);
+
+      final nFinal = ArabicTextEncoder.encodeArabic('ـن');
+      expect(nFinal.contains(0xF0), true);
     });
 
     test('Mandatory Test 2: All 28 Arabic letters in isolated, initial, medial, and final forms encode cleanly', () {

@@ -22,6 +22,7 @@ import 'printer_screen.dart';
 import 'debts_screen.dart';
 import 'stats_screen.dart';
 import 'scan_invoice_screen.dart';
+import 'suppliers_screen.dart';
 import 'desktop_pos_view.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:cloud_firestore/cloud_firestore.dart' show FirebaseFirestore;
@@ -861,6 +862,7 @@ class _MainScreenState extends State<MainScreen>
   Widget _buildQuickActionsList(bool isDark, Color cardBg) {
     final actions = [
       {'icon': Icons.calendar_today_rounded, 'label': 'خط سير الزبائن (دور اليوم)', 'subtitle': 'عرض وتوزيع زبائن اليوم', 'colors': [const Color(0xFFE65100), const Color(0xFFF57C00)], 'onTap': () => _showTodaysRouteSheet(context)},
+      {'icon': Icons.shopping_bag_rounded, 'label': 'المشتريات والموردين', 'subtitle': 'تسجيل الشراء وحسابات الموردين', 'colors': [const Color(0xFF1B5E20), const Color(0xFF388E3C)], 'onTap': () => Navigator.push(context, SlidePageRoute(page: const SuppliersScreen()))},
       {'icon': Icons.camera_enhance_rounded, 'label': 'سكان فاتورة مورد', 'subtitle': 'تحديث المخزن', 'colors': [const Color(0xFF006064), const Color(0xFF00ACC1)], 'onTap': () => Navigator.push(context, SlidePageRoute(page: const ScanInvoiceScreen()))},
       {'icon': Icons.receipt_long_rounded, 'label': 'طلبات اليوم', 'subtitle': 'عرض طلبات نهار اليوم', 'colors': [const Color(0xFF2E7D32), const Color(0xFF43A047)], 'onTap': () => Navigator.push(context, SlidePageRoute(page: const OrdersScreen(showTodayOnly: true))).then((_) => _loadPendingOrders())},
       {'icon': Icons.people_alt_rounded, 'label': 'الزبائن والديون', 'subtitle': 'سجل الديون والزبائن', 'colors': [const Color(0xFFAD1457), const Color(0xFFEC407A)], 'onTap': () => Navigator.push(context, SlidePageRoute(page: const DebtsScreen()))},

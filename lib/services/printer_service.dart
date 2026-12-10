@@ -1355,6 +1355,136 @@ class PrinterService {
   }
 
   // ══════════════════════════════════════════════════════
+  //  📦 طباعة وصل الشراء (مطابق لوصل المبيعات الفرنسي LTR)
+  // ══════════════════════════════════════════════════════
+  static List<int> _buildPurchaseEscPosReceipt({
+    required Generator g,
+    required PurchaseInvoice invoice,
+    required String supplierName,
+    required String supplierPhone,
+    required double total,
+    required double paid,
+    required double prevDebt,
+  }) {
+    List<int> b = [];
+    final date = invoice.date.isNotEmpty ? invoice.date : DateFormat('dd/MM/yyyy - HH:mm', 'en_US').format(DateTime.now());
+    final id = _clean(invoice.id);
+    final shortId = id.length > 6 ? id.substring(id.length - 6) : id;
+    final name = _clean(supplierName);
+    final phone = _clean(supplierPhone);
+    final remaining = total - paid;
+    const centerBold = PosStyles(align: PosAlign.center, bold: true);
+
+    b += g.reset();
+
+    b += _t(g, 'AL QANAA GROSSISTE', styles: const PosStyles(align: PosAlign.center, bold: true, height: PosTextSize.size2));
+    b += _t(g, 'BON D\'ACHAT', styles: const PosStyles(align: PosAlign.center, bold: true, height: PosTextSize.size2));
+    b += _t(g, _dash);
+
+    b += _t(g, 'Date   : $date');
+    b += _t(g, 'Achat  : #$shortId');
+    b += _t(g, 'Fournisseur : ${name.isEmpty ? "-" : name}', styles: const PosStyles(bold: true));
+    if (phone.isNotEmpty) b += _t(g, 'Tel         : $phone');
+    b += _t(g, _dash);
+
+    int idx = 1;
+    for (final it in invoice.items) {
+      final rawName = _clean(it['productName'] ?? 'Produit');
+      final isCarton = it['isCarton'] == true;
+      final isWeighed = it['isWeighed'] == true;
+      final price = (it['purchasePrice'] as num? ?? it['price'] as num? ?? 0).toDouble();
+      final unitsPerCarton = (it['unitsPerCarton'] as num? ?? 1).toInt();
+      final qty = (it['quantity'] as num? ?? 0).toDouble();
+      final totalItem = (it['total'] as num? ?? (qty * price)).toDouble();
+      final type = isWeighed ? 'KG' : (isCarton ? 'Crt' : 'Unt');
+
+      b += _t(g, '$idx. $rawName ($type)', styles: const PosStyles(bold: true, fontType: PosFontType.fontA));
+      b += g.row([
+        PosColumn(
+          text: _ascii('   Qte: ${_fmtQty(qty, isWeighed: isWeighed)}'),
+          width: 6,
+          styles: const PosStyles(align: PosAlign.left, fontType: PosFontType.fontA),
+        ),
+        PosColumn(
+          text: _ascii('${_money(totalItem)} DA'),
+          width: 6,
+          styles: const PosStyles(align: PosAlign.right, bold: true, fontType: PosFontType.fontA),
+        ),
+      ]);
+      if (isCarton && unitsPerCarton > 1) {
+        final piecePrice = price / unitsPerCarton;
+        b += _t(g, '   Prix Crt: ${_money(price)} DA | Prix Pce: ${_money(piecePrice)} DA ($unitsPerCarton pcs)',
+            styles: const PosStyles(fontType: PosFontType.fontB));
+      }
+      b += _t(g, '', styles: const PosStyles(fontType: PosFontType.fontA));
+      idx++;
+    }
+    b += _t(g, _dash);
+
+    b += _lr(g, 'TOTAL A PAYER :', '${_money(total)} DA', bold: true, big: false);
+    b += _lr(g, 'Montant Verse :', '${_money(paid)} DA');
+    if (remaining > 0) {
+      b += _lr(g, 'Reste A Payer :', '${_money(remaining)} DA', bold: true);
+    }
+
+    final newSolde = prevDebt + remaining;
+    if (prevDebt > 0 || newSolde > 0) {
+      b += _t(g, '================================');
+      b += _t(g, '  COMPTE FOURNISSEUR  ', styles: centerBold);
+      b += _lr(g, 'Ancien Solde :', '${_money(prevDebt)} DA');
+      b += _lr(g, 'NOUVEAU SOLDE :', '${_money(newSolde)} DA', bold: true);
+      b += _t(g, '================================');
+    } else {
+      b += _t(g, _dash);
+    }
+
+    b += _t(g, '', styles: const PosStyles(fontType: PosFontType.fontA));
+    b += _t(g, 'Signature :', styles: const PosStyles(align: PosAlign.left, bold: true));
+    b += g.feed(3);
+    b += _t(g, _dash);
+
+    b += _t(g, 'Merci pour votre confiance !', styles: centerBold);
+    b += _t(g, 'Tel: 0666629473', styles: const PosStyles(align: PosAlign.center));
+
+    b += g.feed(3);
+    b += g.cut();
+    return b;
+  }
+
+  static Future<bool> printPurchaseReceipt({
+    required PurchaseInvoice invoice,
+    required String supplierName,
+    required String supplierPhone,
+    double? amountPaid,
+    double? supplierDebtBalance,
+  }) async {
+    lastError = null;
+    try {
+      if (!await ensureConnected()) {
+        lastError ??= 'الطابعة غير متصلة.';
+        return false;
+      }
+      final profile = await CapabilityProfile.load();
+      final g = Generator(PaperSize.mm58, profile);
+      final bytes = _buildPurchaseEscPosReceipt(
+        g: g,
+        invoice: invoice,
+        supplierName: supplierName,
+        supplierPhone: supplierPhone,
+        total: invoice.total,
+        paid: amountPaid ?? invoice.paidAmount,
+        prevDebt: supplierDebtBalance ?? 0,
+      );
+      final ok = await _sendWithRetry(bytes);
+      return ok;
+    } catch (e) {
+      debugPrint('❌ printPurchaseReceipt error: $e');
+      lastError ??= 'خطأ أثناء طباعة وصل الشراء.';
+      return false;
+    }
+  }
+
+  // ══════════════════════════════════════════════════════
   //  Printer test
   // ══════════════════════════════════════════════════════
   static Future<bool> printTest() async {
