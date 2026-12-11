@@ -2234,6 +2234,24 @@ class DataService {
         ? _db.collection('purchases').doc(purchaseInvoiceId)
         : null;
 
+    // قراءة الوصولات النشطة المفتوحة المتبقي عليها دين في حالة الدفع العام
+    List<DocumentSnapshot<Map<String, dynamic>>> openInvoiceDocs = [];
+    if (invoiceRef == null) {
+      final openSnap = await _db
+          .collection('purchases')
+          .where('supplierId', isEqualTo: supplierId)
+          .where('status', isEqualTo: 'active')
+          .get();
+      openInvoiceDocs = openSnap.docs
+          .where((d) => toDouble(d.data()?['remainingAmount']) > 0)
+          .toList();
+      openInvoiceDocs.sort((a, b) {
+        final da = toDateTime(a.data()?['createdAt']) ?? DateTime.now();
+        final db = toDateTime(b.data()?['createdAt']) ?? DateTime.now();
+        return da.compareTo(db);
+      });
+    }
+
     await _db.runTransaction((transaction) async {
       // ── 1. READS FIRST (جميع القراءات في بداية المعاملة) ──
       final supDoc = await transaction.get(supplierRef);
@@ -2243,14 +2261,20 @@ class DataService {
       if (invoiceRef != null) {
         invDoc = await transaction.get(invoiceRef);
         if (!invDoc.exists) throw Exception('وصل الشراء المرتبط غير موجود');
-        final invStatus = (invDoc.data()?['status'] ?? 'active').toString();
+        final invData = invDoc.data() ?? {};
+        final invStatus = (invData['status'] ?? 'active').toString();
         if (invStatus == 'cancelled') throw Exception('لا يمكن الدفع على وصل شراء ملغى');
+
+        final invSupId = (invData['supplierId'] ?? '').toString();
+        if (invSupId.isNotEmpty && invSupId != supplierId) {
+          throw Exception('المورد المحدد لا يطابق المورد المسجل في وصل الشراء');
+        }
       }
 
       final curPaid = toDouble(supDoc.data()?['totalPaid']);
       final curRemaining = toDouble(supDoc.data()?['totalRemaining']);
 
-      // ── 2. VALIDATION ──
+      // ── 2. VALIDATION & PREPARATION ──
       if (invDoc != null && invDoc.exists) {
         final invTotal = toDouble(invDoc.data()?['total']);
         final invPaid = toDouble(invDoc.data()?['paidAmount']);
@@ -2276,6 +2300,33 @@ class DataService {
             'لا يمكن دفع مبلغ (${amount.toStringAsFixed(2)} دج) أكبر من الدين المتبقي للمورد (${curRemaining.toStringAsFixed(2)} دج)',
           );
         }
+
+        // توزيع الدفعة العامة على الوصولات النشطة المفتوحة حسب الأقدمية FIFO
+        double unallocatedAmount = amount;
+        for (final openDoc in openInvoiceDocs) {
+          if (unallocatedAmount <= 0) break;
+          final freshDoc = await transaction.get(openDoc.reference);
+          if (!freshDoc.exists) continue;
+          final d = freshDoc.data() ?? {};
+          if ((d['status'] ?? 'active').toString() == 'cancelled') continue;
+
+          final invTotal = toDouble(d['total']);
+          final invPaid = toDouble(d['paidAmount']);
+          final invRem = toDouble(d['remainingAmount']);
+          if (invRem <= 0) continue;
+
+          final payForThisInvoice = unallocatedAmount > invRem ? invRem : unallocatedAmount;
+          final newPaid = invPaid + payForThisInvoice;
+          final newRem = (invTotal - newPaid) < 0 ? 0.0 : (invTotal - newPaid);
+
+          transaction.update(openDoc.reference, {
+            'paidAmount': newPaid,
+            'remainingAmount': newRem,
+            'updatedAt': FieldValue.serverTimestamp(),
+          });
+
+          unallocatedAmount -= payForThisInvoice;
+        }
       }
 
       // ── 3. WRITES ──
@@ -2295,7 +2346,7 @@ class DataService {
         'type': 'payment',
         'amount': amount,
         'paymentMethod': paymentMethod,
-        'note': note,
+        'note': note.isNotEmpty ? note : 'تسديد حساب المورد',
         'createdAt': FieldValue.serverTimestamp(),
       });
     });
