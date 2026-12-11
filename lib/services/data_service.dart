@@ -1891,16 +1891,52 @@ class DataService {
     });
   }
 
+  /// دالة مساعدة لدمج العناصر المكررة بنفس productId داخل وصل الشراء
+  static List<Map<String, dynamic>> mergeInvoiceItems(List<Map<String, dynamic>> rawItems) {
+    final Map<String, Map<String, dynamic>> mergedMap = {};
+
+    for (final item in rawItems) {
+      final pid = item['productId']?.toString() ?? '';
+      if (pid.isEmpty) continue;
+
+      final qty = toDouble(item['quantity']);
+      final price = toDouble(item['purchasePrice']);
+      final lineTotal = toDouble(item['total']) > 0 ? toDouble(item['total']) : (qty * price);
+
+      if (mergedMap.containsKey(pid)) {
+        final existing = mergedMap[pid]!;
+        final oldQty = toDouble(existing['quantity']);
+        final oldTotal = toDouble(existing['total']);
+
+        final newQty = oldQty + qty;
+        final newTotal = oldTotal + lineTotal;
+        final avgPrice = newQty > 0 ? newTotal / newQty : price;
+
+        existing['quantity'] = newQty;
+        existing['total'] = newTotal;
+        existing['purchasePrice'] = avgPrice;
+        existing['price'] = avgPrice;
+      } else {
+        mergedMap[pid] = Map<String, dynamic>.from(item);
+      }
+    }
+
+    return mergedMap.values.toList();
+  }
+
   /// ✅ حفظ وصل الشراء: تجميع الكميات حسب المنتج + قراءات أولاً ثم كتابات في المعاملة
   static Future<void> savePurchaseInvoice(app_models.PurchaseInvoice invoice) async {
+    final cleanItems = mergeInvoiceItems(invoice.items);
+    final cleanInvoice = invoice.copyWith(items: cleanItems);
+
     // ── فحص البيانات قبل المعاملة ──
-    if (invoice.supplierId.trim().isEmpty) {
+    if (cleanInvoice.supplierId.trim().isEmpty) {
       throw Exception('يرجى تحديد المورد');
     }
-    if (invoice.items.isEmpty) {
+    if (cleanInvoice.items.isEmpty) {
       throw Exception('يرجى إضافة منتج واحد على الأقل في وصل الشراء');
     }
-    for (final item in invoice.items) {
+    for (final item in cleanInvoice.items) {
       final pid = item['productId']?.toString() ?? '';
       if (pid.trim().isEmpty) {
         throw Exception('يوجد عنصر بدون معرف منتج صالح');
@@ -1915,14 +1951,14 @@ class DataService {
       }
     }
 
-    final invoiceRef = _db.collection('purchases').doc(invoice.id);
-    final supplierRef = _db.collection('suppliers').doc(invoice.supplierId);
+    final invoiceRef = _db.collection('purchases').doc(cleanInvoice.id);
+    final supplierRef = _db.collection('suppliers').doc(cleanInvoice.supplierId);
 
     await _db.runTransaction((transaction) async {
       // ── 1. READS FIRST (جميع القراءات قبل أي كتابة) ──
       final invDoc = await transaction.get(invoiceRef);
       if (invDoc.exists) {
-        debugPrint('⚠️ وصل الشراء محفوظ مسبقاً (${invoice.id}) — تم تخطي التكرار');
+        debugPrint('⚠️ وصل الشراء محفوظ مسبقاً (${cleanInvoice.id}) — تم تخطي التكرار');
         return;
       }
 
@@ -1933,7 +1969,7 @@ class DataService {
 
       // تجميع عناصر الوصل حسب productId لحساب المجموع الصافي لكل منتج
       final Map<String, double> groupedPieces = {};
-      for (final item in invoice.items) {
+      for (final item in cleanInvoice.items) {
         final pid = item['productId']?.toString() ?? '';
         final qty = toDouble(item['quantity']);
         final isCarton = item['isCarton'] == true;
@@ -1973,7 +2009,7 @@ class DataService {
       }
 
       // ب) تسجيل حركات المخزون لكل عنصر في الوصل
-      for (final item in invoice.items) {
+      for (final item in cleanInvoice.items) {
         final pid = item['productId']?.toString() ?? '';
         final pDoc = productDocs[pid];
         if (pDoc == null) continue;
@@ -1997,12 +2033,12 @@ class DataService {
           'arabicName': pDoc.data()?['arabicName'] ?? item['arabicName'],
           'quantityAdded': piecesAdded,
           'type': 'purchase',
-          'purchaseInvoiceId': invoice.id,
-          'supplierId': invoice.supplierId,
-          'supplierName': invoice.supplierName,
+          'purchaseInvoiceId': cleanInvoice.id,
+          'supplierId': cleanInvoice.supplierId,
+          'supplierName': cleanInvoice.supplierName,
           'stockBefore': currentStock,
           'stockAfter': currentStock + groupedPieces[pid]!,
-          'date': invoice.date,
+          'date': cleanInvoice.date,
           'createdAt': FieldValue.serverTimestamp(),
         });
       }
@@ -2013,29 +2049,29 @@ class DataService {
       final curRemaining = toDouble(supDoc.data()?['totalRemaining']);
 
       transaction.update(supplierRef, {
-        'totalPurchases': curPurchases + invoice.total,
-        'totalPaid': curPaid + invoice.paidAmount,
-        'totalRemaining': curRemaining + invoice.remainingAmount,
+        'totalPurchases': curPurchases + cleanInvoice.total,
+        'totalPaid': curPaid + cleanInvoice.paidAmount,
+        'totalRemaining': curRemaining + cleanInvoice.remainingAmount,
         'updatedAt': FieldValue.serverTimestamp(),
       });
 
       // د) حفظ وصل الشراء
-      final invData = invoice.toJson();
+      final invData = cleanInvoice.toJson();
       invData['createdAt'] = FieldValue.serverTimestamp();
       invData['updatedAt'] = FieldValue.serverTimestamp();
       transaction.set(invoiceRef, invData);
 
       // هـ) تسجيل دفعة الشراء المرفقة مع الوصل
-      if (invoice.paidAmount > 0) {
+      if (cleanInvoice.paidAmount > 0) {
         final payRef = _db.collection('supplier_payments').doc();
         transaction.set(payRef, {
           'id': payRef.id,
-          'supplierId': invoice.supplierId,
-          'purchaseInvoiceId': invoice.id,
+          'supplierId': cleanInvoice.supplierId,
+          'purchaseInvoiceId': cleanInvoice.id,
           'type': 'payment',
-          'amount': invoice.paidAmount,
+          'amount': cleanInvoice.paidAmount,
           'paymentMethod': 'cash',
-          'note': 'دفعة مع وصل الشراء #${invoice.shortId}',
+          'note': 'دفعة مع وصل الشراء #${cleanInvoice.shortId}',
           'createdAt': FieldValue.serverTimestamp(),
         });
       }

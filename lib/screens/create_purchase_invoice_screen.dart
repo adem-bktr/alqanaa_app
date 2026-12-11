@@ -170,10 +170,43 @@ class _CreatePurchaseInvoiceScreenState extends State<CreatePurchaseInvoiceScree
           brands: _allBrands,
           onProductSelected: (Product product) {
             Navigator.pop(ctx);
-            _showConfigureProductItemDialog(product);
+            // البحث إذا كان المنتج موجود مسبقاً بحسب productId
+            final existingIdx = _invoiceItems.indexWhere((it) => it['productId'] == product.id);
+            if (existingIdx != -1) {
+              _showExistingProductOptionDialog(product, existingIdx);
+            } else {
+              _showConfigureProductItemDialog(product);
+            }
           },
         );
       },
+    );
+  }
+
+  void _showExistingProductOptionDialog(Product product, int existingIndex) {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('المنتج موجود مسبقاً بالوصل', style: TextStyle(fontWeight: FontWeight.bold)),
+        content: Text('المنتج «${product.arabicName.isNotEmpty ? product.arabicName : product.name}» مضاف مسبقاً في قائمة هذا الوصل. ماذا تريد أن تفعل؟'),
+        actions: [
+          TextButton(
+            onPressed: () {
+              Navigator.pop(ctx);
+              _showConfigureProductItemDialog(product, editIndex: existingIndex);
+            },
+            child: const Text('تعديل السطر الحالي'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2E7D32), foregroundColor: Colors.white),
+            onPressed: () {
+              Navigator.pop(ctx);
+              _showConfigureProductItemDialog(product, editIndex: existingIndex);
+            },
+            child: const Text('إضافة كمية / تعديل'),
+          ),
+        ],
+      ),
     );
   }
 
@@ -257,7 +290,7 @@ class _CreatePurchaseInvoiceScreenState extends State<CreatePurchaseInvoiceScree
                       keyboardType: const TextInputType.numberWithOptions(decimal: true),
                       validator: (v) {
                         final numVal = double.tryParse(v ?? '');
-                        if (numVal == null || numVal <= 0) return 'ادخل كمية صحيحة';
+                        if (numVal == null || numVal <= 0) return 'ادخل كمية صحيحة أكبر من الصفر';
                         return null;
                       },
                     ),
@@ -265,7 +298,9 @@ class _CreatePurchaseInvoiceScreenState extends State<CreatePurchaseInvoiceScree
                     TextFormField(
                       controller: priceCtrl,
                       decoration: InputDecoration(
-                        labelText: isCarton ? 'سعر شراء الكرتون (دج)' : 'سعر شراء القطعة (دج)',
+                        labelText: product.isWeighed
+                            ? 'سعر شراء الكيلوغرام (دج)'
+                            : (isCarton ? 'سعر شراء الكرتون (دج)' : 'سعر شراء القطعة (دج)'),
                         border: const OutlineInputBorder(),
                         suffixText: 'دج',
                       ),
@@ -318,13 +353,19 @@ class _CreatePurchaseInvoiceScreenState extends State<CreatePurchaseInvoiceScree
                       if (isEdit) {
                         _invoiceItems[editIndex] = itemData;
                       } else {
-                        _invoiceItems.add(itemData);
+                        // فحص مزدوج لمنع تكرار productId
+                        final existingIndex = _invoiceItems.indexWhere((it) => it['productId'] == product.id);
+                        if (existingIndex != -1) {
+                          _invoiceItems[existingIndex] = itemData;
+                        } else {
+                          _invoiceItems.add(itemData);
+                        }
                       }
                     });
 
                     Navigator.pop(dialogCtx);
                   },
-                  child: Text(isEdit ? 'تعديل' : 'إضافة إلى الوصل'),
+                  child: Text(isEdit ? 'حفظ التعديل' : 'إضافة إلى الوصل'),
                 ),
               ],
             );
@@ -349,14 +390,41 @@ class _CreatePurchaseInvoiceScreenState extends State<CreatePurchaseInvoiceScree
       return;
     }
 
+    // فحص الحسابات والبيانات المالية قبل الحفظ
+    if (_paidAmount < 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('المبلغ المدفوع لا يمكن أن يكون سالباً'), backgroundColor: Colors.red),
+      );
+      return;
+    }
+
+    if (_paidAmount > (_totalInvoice + 0.01)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('المبلغ المدفوع (${_paidAmount.toStringAsFixed(2)} دج) أكبر من إجمالي الوصل (${_totalInvoice.toStringAsFixed(2)} دج)'),
+          backgroundColor: Colors.red,
+        ),
+      );
+      return;
+    }
+
+    if (_totalInvoice.isNaN || _totalInvoice.isInfinite || _paidAmount.isNaN || _paidAmount.isInfinite) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('القيم المالية المدخلة غير صالحة'), backgroundColor: Colors.red),
+      );
+      return;
+    }
+
     setState(() => _isSaving = true);
 
     try {
       final now = DateTime.now();
       final invoiceId = now.millisecondsSinceEpoch.toString();
+      final invoiceNum = 'ACH-${DateFormat('yyyyMMdd-HHmmss').format(now)}-${(now.microsecondsSinceEpoch % 1000).toString().padLeft(3, "0")}';
+
       final invoice = PurchaseInvoice(
         id: invoiceId,
-        invoiceNumber: 'ACH-${DateFormat('yyyyMMdd-HHmm').format(now)}',
+        invoiceNumber: invoiceNum,
         supplierId: _selectedSupplier!.id,
         supplierName: _selectedSupplier!.name,
         supplierPhone: _selectedSupplier!.phone,

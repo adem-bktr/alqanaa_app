@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:alqanaa_app/models/models.dart';
+import 'package:alqanaa_app/services/data_service.dart';
 
 void main() {
   group('Purchases and Suppliers Unit Tests', () {
@@ -72,13 +73,14 @@ void main() {
       expect(invoice.remainingAmount, 400.0);
     });
 
-    test('3. Duplicated product in two lines (Product A: 10 + Product A: 5 -> stock increases by 15)', () {
+    test('3. Duplicated product in two lines (Product A: 10 + Product A: 5 -> merged to 15 in 1 row)', () {
       final items = [
         {
           'productId': 'prod_A',
           'productName': 'Product A',
           'quantity': 10.0,
           'purchasePrice': 100.0,
+          'total': 1000.0,
           'isCarton': false,
           'isWeighed': false,
           'unitsPerCarton': 1,
@@ -88,25 +90,19 @@ void main() {
           'productName': 'Product A',
           'quantity': 5.0,
           'purchasePrice': 100.0,
+          'total': 500.0,
           'isCarton': false,
           'isWeighed': false,
           'unitsPerCarton': 1,
         },
       ];
 
-      // حاسبة تجميع الكميات حسب productId
-      final Map<String, double> groupedPieces = {};
-      for (final item in items) {
-        final pid = item['productId'].toString();
-        final qty = (item['quantity'] as num).toDouble();
-        groupedPieces[pid] = (groupedPieces[pid] ?? 0.0) + qty;
-      }
+      final merged = DataService.mergeInvoiceItems(items);
 
-      double initialStock = 50.0;
-      double newStock = initialStock + groupedPieces['prod_A']!;
-
-      expect(groupedPieces['prod_A'], 15.0);
-      expect(newStock, 65.0);
+      expect(merged.length, 1);
+      expect(merged.first['productId'], 'prod_A');
+      expect(merged.first['quantity'], 15.0);
+      expect(merged.first['total'], 1500.0);
     });
 
     test('4. Carton purchase with base unit conversion (qty * unitsPerCarton)', () {
@@ -208,10 +204,12 @@ void main() {
       expect(isAllowed, false);
     });
 
-    test('11. Prevention of duplicate payment on cancelled invoice', () {
-      final invoiceStatus = 'cancelled';
-      bool canPay = invoiceStatus != 'cancelled';
-      expect(canPay, false);
+    test('11. Prevention of payment linked to wrong supplier ID', () {
+      final invoiceSupplierId = 'sup_1';
+      final paymentSupplierId = 'sup_2';
+
+      bool isMatchingSupplier = invoiceSupplierId == paymentSupplierId;
+      expect(isMatchingSupplier, false);
     });
 
     test('12. Cancellation of purchase invoice with sufficient stock', () {
@@ -279,7 +277,7 @@ void main() {
         id: 'cust_1',
         name: 'عميل علي',
         phone: '0666000000',
-        balance: 2000.0, // دين العميل للبنك/المحل
+        balance: 2000.0,
       );
 
       final supplier = SupplierModel(
