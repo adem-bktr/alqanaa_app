@@ -184,13 +184,31 @@ class _CreatePurchaseInvoiceScreenState extends State<CreatePurchaseInvoiceScree
   }
 
   void _showExistingProductOptionDialog(Product product, int existingIndex) {
+    final existingItem = _invoiceItems[existingIndex];
+    final currentQty = (existingItem['quantity'] as num).toDouble();
+    final currentPrice = (existingItem['purchasePrice'] as num).toDouble();
+    final isCarton = existingItem['isCarton'] == true;
+    final isWeighed = existingItem['isWeighed'] == true;
+    final unitStr = isWeighed ? 'كغ' : (isCarton ? 'كرتون' : 'حبة');
+
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('المنتج موجود مسبقاً بالوصل', style: TextStyle(fontWeight: FontWeight.bold)),
-        content: Text('المنتج «${product.arabicName.isNotEmpty ? product.arabicName : product.name}» مضاف مسبقاً في قائمة هذا الوصل. ماذا تريد أن تفعل؟'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('المنتج «${product.arabicName.isNotEmpty ? product.arabicName : product.name}» مضاف مسبقاً بالوصل.'),
+            const SizedBox(height: 8),
+            Text('الكمية الحالية: $currentQty $unitStr | بسعر: ${currentPrice.toStringAsFixed(2)} دج',
+                style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF2E7D32))),
+            const SizedBox(height: 12),
+            const Text('يرجى اختيار الإجراء المطلوب:'),
+          ],
+        ),
         actions: [
-          TextButton(
+          OutlinedButton(
             onPressed: () {
               Navigator.pop(ctx);
               _showConfigureProductItemDialog(product, editIndex: existingIndex);
@@ -201,9 +219,176 @@ class _CreatePurchaseInvoiceScreenState extends State<CreatePurchaseInvoiceScree
             style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2E7D32), foregroundColor: Colors.white),
             onPressed: () {
               Navigator.pop(ctx);
-              _showConfigureProductItemDialog(product, editIndex: existingIndex);
+              _showAddQuantityToExistingDialog(product, existingIndex);
             },
-            child: const Text('إضافة كمية / تعديل'),
+            child: const Text('إضافة كمية إلى السطر'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showAddQuantityToExistingDialog(Product product, int existingIndex) {
+    final existingItem = _invoiceItems[existingIndex];
+    final currentQty = (existingItem['quantity'] as num).toDouble();
+    final currentPrice = (existingItem['purchasePrice'] as num).toDouble();
+    final isCarton = existingItem['isCarton'] == true;
+    final isWeighed = existingItem['isWeighed'] == true;
+    final unitStr = isWeighed ? 'كغ' : (isCarton ? 'كرتون' : 'حبة');
+
+    final addQtyCtrl = TextEditingController(text: '1');
+    final addPriceCtrl = TextEditingController(text: currentPrice.toString());
+    final formKey = GlobalKey<FormState>();
+
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('إضافة كمية إلى «${product.arabicName.isNotEmpty ? product.arabicName : product.name}»'),
+        content: Form(
+          key: formKey,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('الكمية الحالية المسجلة بالوصل: $currentQty $unitStr',
+                  style: const TextStyle(fontWeight: FontWeight.bold)),
+              const SizedBox(height: 12),
+              TextFormField(
+                controller: addQtyCtrl,
+                decoration: InputDecoration(
+                  labelText: 'الكمية الإضافية المراد إضافتها ($unitStr)',
+                  border: const OutlineInputBorder(),
+                  suffixText: unitStr,
+                ),
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                validator: (v) {
+                  final numVal = double.tryParse(v ?? '');
+                  if (numVal == null || numVal <= 0) return 'يرجى إدخال كمية صحيحة أكبر من الصفر';
+                  return null;
+                },
+              ),
+              const SizedBox(height: 12),
+              TextFormField(
+                controller: addPriceCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'سعر الشراء المعتمد لهذه الإضافة (دج)',
+                  border: OutlineInputBorder(),
+                  suffixText: 'دج',
+                ),
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                validator: (v) {
+                  final numVal = double.tryParse(v ?? '');
+                  if (numVal == null || numVal < 0) return 'ادخل سعر شراء صحيح';
+                  return null;
+                },
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2E7D32), foregroundColor: Colors.white),
+            onPressed: () {
+              if (!formKey.currentState!.validate()) return;
+              final addQty = double.parse(addQtyCtrl.text.trim());
+              final newPrice = double.parse(addPriceCtrl.text.trim());
+
+              if ((newPrice - currentPrice).abs() > 0.01) {
+                Navigator.pop(ctx);
+                _showPriceMismatchConfirmationDialog(
+                  product: product,
+                  existingIndex: existingIndex,
+                  additionalQty: addQty,
+                  oldPrice: currentPrice,
+                  newPrice: newPrice,
+                );
+              } else {
+                final newQty = currentQty + addQty;
+                setState(() {
+                  _invoiceItems[existingIndex]['quantity'] = newQty;
+                  _invoiceItems[existingIndex]['total'] = newQty * currentPrice;
+                });
+                Navigator.pop(ctx);
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text('✅ تمت إضافة $addQty $unitStr إلى السطر الحالي (المجموع الجديد: $newQty $unitStr)'),
+                    backgroundColor: Colors.green,
+                  ),
+                );
+              }
+            },
+            child: const Text('تأكيد الإضافة'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showPriceMismatchConfirmationDialog({
+    required Product product,
+    required int existingIndex,
+    required double additionalQty,
+    required double oldPrice,
+    required double newPrice,
+  }) {
+    final existingItem = _invoiceItems[existingIndex];
+    final currentQty = (existingItem['quantity'] as num).toDouble();
+    final isCarton = existingItem['isCarton'] == true;
+    final isWeighed = existingItem['isWeighed'] == true;
+    final unitStr = isWeighed ? 'كغ' : (isCarton ? 'كرتون' : 'حبة');
+
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('اختلاف سعر الشراء', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.orange)),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('سعر الشراء الجديد (${newPrice.toStringAsFixed(2)} دج) يختلف عن السعر الحالي المسجل بالوصل (${oldPrice.toStringAsFixed(2)} دج).'),
+            const SizedBox(height: 10),
+            const Text('ملاحظة: السعر المسجل بصفحة المنتج الكتالوج لن يتغير.'),
+            const SizedBox(height: 12),
+            const Text('كيف تريد اعتماد السعر للوصل؟', style: TextStyle(fontWeight: FontWeight.bold)),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              final newQty = currentQty + additionalQty;
+              setState(() {
+                _invoiceItems[existingIndex]['quantity'] = newQty;
+                _invoiceItems[existingIndex]['total'] = newQty * oldPrice;
+              });
+              Navigator.pop(ctx);
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text('✅ تمت إضافة $additionalQty $unitStr بالاحتفاظ بالسعر السابق (${oldPrice.toStringAsFixed(2)} دج)'),
+                  backgroundColor: Colors.green,
+                ),
+              );
+            },
+            child: Text('الاحتفاظ بالسعر السابق (${oldPrice.toStringAsFixed(2)} دج)'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF2E7D32), foregroundColor: Colors.white),
+            onPressed: () {
+              final newQty = currentQty + additionalQty;
+              setState(() {
+                _invoiceItems[existingIndex]['quantity'] = newQty;
+                _invoiceItems[existingIndex]['purchasePrice'] = newPrice;
+                _invoiceItems[existingIndex]['price'] = newPrice;
+                _invoiceItems[existingIndex]['total'] = newQty * newPrice;
+              });
+              Navigator.pop(ctx);
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text('✅ تم تحديث السعر للوصل إلى (${newPrice.toStringAsFixed(2)} دج) وإضافة الكمية بنجاح'),
+                  backgroundColor: Colors.green,
+                ),
+              );
+            },
+            child: Text('تحديث للسعر الجديد (${newPrice.toStringAsFixed(2)} دج)'),
           ),
         ],
       ),

@@ -339,22 +339,33 @@ class _SupplierDetailScreenState extends State<SupplierDetailScreen> with Single
     super.dispose();
   }
 
-  void _showAddPaymentDialog(SupplierModel supplier) {
-    final amountCtrl = TextEditingController(text: supplier.totalRemaining > 0 ? supplier.totalRemaining.toString() : '');
+  void _showAddPaymentDialog(SupplierModel supplier, {PurchaseInvoice? targetInvoice}) {
+    final maxAllowed = targetInvoice != null ? targetInvoice.remainingAmount : supplier.totalRemaining;
+    final amountCtrl = TextEditingController(text: maxAllowed > 0 ? maxAllowed.toString() : '');
     final noteCtrl = TextEditingController();
     final key = GlobalKey<FormState>();
 
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('تسديد مبلغ للمورد', style: TextStyle(fontWeight: FontWeight.bold)),
+        title: Text(
+          targetInvoice != null
+              ? 'تسديد على وصل شراء #${targetInvoice.shortId}'
+              : 'تسديد حساب عام للمورد',
+          style: const TextStyle(fontWeight: FontWeight.bold),
+        ),
         content: Form(
           key: key,
           child: Column(
             mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('المبلغ المتبقي الحالي: ${supplier.totalRemaining.toStringAsFixed(2)} دج',
-                  style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.red)),
+              Text(
+                targetInvoice != null
+                    ? 'المتبقي على هذا الوصل: ${targetInvoice.remainingAmount.toStringAsFixed(2)} دج'
+                    : 'إجمالي الدين المتبقي للمورد: ${supplier.totalRemaining.toStringAsFixed(2)} دج',
+                style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.red),
+              ),
               const SizedBox(height: 12),
               TextFormField(
                 controller: amountCtrl,
@@ -366,16 +377,21 @@ class _SupplierDetailScreenState extends State<SupplierDetailScreen> with Single
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
                 validator: (v) {
                   final val = double.tryParse(v ?? '');
-                  if (val == null || val <= 0) return 'يرجى إدخال مبلغ صحيح';
+                  if (val == null || val <= 0) return 'يرجى إدخال مبلغ صحيح أكبر من الصفر';
+                  if (maxAllowed > 0 && val > (maxAllowed + 0.01)) {
+                    return 'المبلغ يتجاوز الدين المتبقي (${maxAllowed.toStringAsFixed(2)} دج)';
+                  }
                   return null;
                 },
               ),
               const SizedBox(height: 12),
               TextFormField(
                 controller: noteCtrl,
-                decoration: const InputDecoration(
-                  labelText: 'ملاحظة (مثلاً: تسديد نقدي / تحويل)',
-                  border: OutlineInputBorder(),
+                decoration: InputDecoration(
+                  labelText: targetInvoice != null
+                      ? 'ملاحظة (مثلاً: دفعة على الوصل #${targetInvoice.shortId})'
+                      : 'ملاحظة (مثلاً: تسديد حساب عام)',
+                  border: const OutlineInputBorder(),
                 ),
               ),
             ],
@@ -388,15 +404,29 @@ class _SupplierDetailScreenState extends State<SupplierDetailScreen> with Single
             onPressed: () async {
               if (!key.currentState!.validate()) return;
               final amount = double.parse(amountCtrl.text.trim());
-              await DataService.addSupplierPayment(
-                supplierId: supplier.id,
-                amount: amount,
-                note: noteCtrl.text.trim(),
-              );
-              if (ctx.mounted) Navigator.pop(ctx);
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(content: Text('✅ تم تسديد المبلغ للمورد بنجاح'), backgroundColor: Colors.green),
-              );
+              try {
+                await DataService.addSupplierPayment(
+                  supplierId: supplier.id,
+                  amount: amount,
+                  purchaseInvoiceId: targetInvoice?.id,
+                  note: noteCtrl.text.trim().isNotEmpty
+                      ? noteCtrl.text.trim()
+                      : (targetInvoice != null ? 'دفعة على وصل #${targetInvoice.shortId}' : 'تسديد حساب عام'),
+                );
+                if (ctx.mounted) Navigator.pop(ctx);
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('✅ تم تسديد المبلغ وتحديث جميع الحسابات بنجاح'), backgroundColor: Colors.green),
+                  );
+                }
+              } catch (e) {
+                if (ctx.mounted) Navigator.pop(ctx);
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text('❌ تعذر التسديد: $e'), backgroundColor: Colors.red),
+                  );
+                }
+              }
             },
             child: const Text('تأكيد التسديد'),
           ),
@@ -618,13 +648,31 @@ class _SupplierDetailScreenState extends State<SupplierDetailScreen> with Single
                 trailing: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text(
-                      '${inv.total.toStringAsFixed(2)} دج',
-                      style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF2E7D32)),
+                    Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Text(
+                          '${inv.total.toStringAsFixed(2)} دج',
+                          style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF2E7D32)),
+                        ),
+                        if (inv.remainingAmount > 0 && inv.isActive)
+                          Text(
+                            'متبقي: ${inv.remainingAmount.toStringAsFixed(2)} دج',
+                            style: const TextStyle(fontSize: 10, color: Colors.red, fontWeight: FontWeight.bold),
+                          ),
+                      ],
                     ),
                     const SizedBox(width: 4),
+                    if (inv.isActive && inv.remainingAmount > 0)
+                      IconButton(
+                        icon: const Icon(Icons.payment_rounded, size: 20, color: Colors.green),
+                        tooltip: 'تسديد هذا الوصل',
+                        onPressed: () => _showAddPaymentDialog(supplier, targetInvoice: inv),
+                      ),
                     IconButton(
                       icon: const Icon(Icons.print_rounded, size: 20, color: Colors.blueAccent),
+                      tooltip: 'معاينة وطباعة الوصل',
                       onPressed: () {
                         PurchaseReceiptPreviewDialog.show(
                           context,
@@ -639,6 +687,7 @@ class _SupplierDetailScreenState extends State<SupplierDetailScreen> with Single
                     if (inv.isActive)
                       IconButton(
                         icon: const Icon(Icons.cancel_outlined, size: 20, color: Colors.red),
+                        tooltip: 'إلغاء الوصل',
                         onPressed: () => _confirmCancelPurchaseInvoice(inv),
                       ),
                   ],
