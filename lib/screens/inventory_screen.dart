@@ -57,6 +57,85 @@ class _InventoryScreenState extends State<InventoryScreen> {
     });
   }
 
+  void _showStockMovementsSheet() {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      builder: (ctx) {
+        return Container(
+          height: MediaQuery.of(context).size.height * 0.8,
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const Icon(Icons.history_rounded, color: _green),
+                  const SizedBox(width: 8),
+                  const Text('سجل حركات المخزون', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                  const Spacer(),
+                  IconButton(icon: const Icon(Icons.close), onPressed: () => Navigator.pop(ctx)),
+                ],
+              ),
+              const Divider(),
+              Expanded(
+                child: StreamBuilder<List<Map<String, dynamic>>>(
+                  stream: DataService.getStockMovementsStream(),
+                  builder: (context, snapshot) {
+                    if (snapshot.connectionState == ConnectionState.waiting) {
+                      return const Center(child: CircularProgressIndicator());
+                    }
+                    final movements = snapshot.data ?? [];
+                    if (movements.isEmpty) {
+                      return const Center(child: Text('لا توجد حركات مخزون مسجلة حتى الآن', style: TextStyle(color: Colors.grey)));
+                    }
+
+                    return ListView.separated(
+                      itemCount: movements.length,
+                      separatorBuilder: (_, __) => const Divider(height: 1),
+                      itemBuilder: (ctx, idx) {
+                        final m = movements[idx];
+                        final type = m['type']?.toString() ?? 'purchase';
+                        final isAdd = (m['quantityAdded'] as num? ?? 0) > 0;
+                        final qtyStr = (m['quantityAdded'] as num? ?? 0).toStringAsFixed(2);
+                        final pName = (m['arabicName']?.toString().isNotEmpty == true) ? m['arabicName'] : m['productName'];
+                        final date = m['date'] ?? '';
+
+                        return ListTile(
+                          leading: CircleAvatar(
+                            backgroundColor: isAdd ? Colors.green.shade100 : Colors.red.shade100,
+                            child: Icon(
+                              isAdd ? Icons.arrow_downward_rounded : Icons.arrow_upward_rounded,
+                              color: isAdd ? Colors.green : Colors.red,
+                            ),
+                          ),
+                          title: Text(pName.toString(), style: const TextStyle(fontWeight: FontWeight.bold)),
+                          subtitle: Text('النوع: ${type == "purchase" ? "وصل شراء" : (type == "purchase_cancel" ? "إلغاء شراء" : type)} | $date'),
+                          trailing: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              Text(
+                                '${isAdd ? "+" : ""}$qtyStr حبة',
+                                style: TextStyle(fontWeight: FontWeight.bold, color: isAdd ? Colors.green : Colors.red),
+                              ),
+                              Text('من ${m["stockBefore"]} إلى ${m["stockAfter"]}', style: const TextStyle(fontSize: 10, color: Colors.grey)),
+                            ],
+                          ),
+                        );
+                      },
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
   // قيمة مخزون المنتج بسعر الشراء (سعر الحبة × عدد الحبات). المخزون السالب لا يُحتسب.
   double _valueOf(Product p) =>
       (p.stockQuantity > 0 ? p.stockQuantity : 0) * p.purchasePrice;
@@ -163,6 +242,11 @@ class _InventoryScreenState extends State<InventoryScreen> {
                           fontWeight: FontWeight.bold,
                           color: textColor)),
                   const Spacer(),
+                  IconButton(
+                    icon: const Icon(Icons.history_rounded, color: _green),
+                    tooltip: 'سجل حركات المخزون',
+                    onPressed: _showStockMovementsSheet,
+                  ),
                   IconButton(
                     icon: const Icon(Icons.refresh, color: _green),
                     tooltip: 'تحديث',
