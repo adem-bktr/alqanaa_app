@@ -402,15 +402,32 @@ class _CreatePurchaseInvoiceScreenState extends State<CreatePurchaseInvoiceScree
     final initialQty = isEdit
         ? (existingItem!['quantity'] as num).toDouble()
         : 1.0;
-    final initialPrice = isEdit
-        ? (existingItem!['purchasePrice'] as num).toDouble()
-        : (product.purchasePrice > 0 ? product.purchasePrice : product.priceUnitNormal);
+
     bool isCarton = isEdit
         ? (existingItem!['isCarton'] == true)
         : (!product.isWeighed && product.canSellCarton);
 
+    // حساب سعر الشراء الأولي الصحيح بحسب الوحدة المختارة (كرتون vs حبة)
+    double basePiecePrice = product.purchasePrice > 0 ? product.purchasePrice : product.priceUnitNormal;
+    if (basePiecePrice <= 0 && product.priceCartonNormal > 0 && product.unitsPerCarton > 0) {
+      basePiecePrice = product.priceCartonNormal / product.unitsPerCarton;
+    }
+
+    double calculatedInitialPrice;
+    if (isEdit) {
+      calculatedInitialPrice = (existingItem!['purchasePrice'] as num).toDouble();
+    } else {
+      calculatedInitialPrice = (isCarton && product.unitsPerCarton > 0)
+          ? basePiecePrice * product.unitsPerCarton
+          : basePiecePrice;
+    }
+
     final qtyCtrl = TextEditingController(text: initialQty.toString());
-    final priceCtrl = TextEditingController(text: initialPrice.toString());
+    final priceCtrl = TextEditingController(
+      text: calculatedInitialPrice > 0
+          ? calculatedInitialPrice.toStringAsFixed(calculatedInitialPrice == calculatedInitialPrice.roundToDouble() ? 0 : 2)
+          : '0',
+    );
     final itemFormKey = GlobalKey<FormState>();
 
     showDialog(
@@ -448,7 +465,22 @@ class _CreatePurchaseInvoiceScreenState extends State<CreatePurchaseInvoiceScree
                             label: const Text('كرتون'),
                             selected: isCarton,
                             onSelected: (sel) {
-                              if (sel) setDialogState(() => isCarton = true);
+                              if (sel && !isCarton) {
+                                if (product.unitsPerCarton <= 0) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(content: Text('بيانات الكرتون غير صالحة لهذا المنتج'), backgroundColor: Colors.red),
+                                  );
+                                  return;
+                                }
+                                setDialogState(() {
+                                  isCarton = true;
+                                  final currentP = double.tryParse(priceCtrl.text.trim()) ?? 0.0;
+                                  if (currentP > 0 && product.unitsPerCarton > 0) {
+                                    final cartonP = currentP * product.unitsPerCarton;
+                                    priceCtrl.text = cartonP.toStringAsFixed(cartonP == cartonP.roundToDouble() ? 0 : 2);
+                                  }
+                                });
+                              }
                             },
                           ),
                           const SizedBox(width: 8),
@@ -456,7 +488,22 @@ class _CreatePurchaseInvoiceScreenState extends State<CreatePurchaseInvoiceScree
                             label: const Text('حبة'),
                             selected: !isCarton,
                             onSelected: (sel) {
-                              if (sel) setDialogState(() => isCarton = false);
+                              if (sel && isCarton) {
+                                if (product.unitsPerCarton <= 0) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(content: Text('بيانات الكرتون غير صالحة لهذا المنتج'), backgroundColor: Colors.red),
+                                  );
+                                  return;
+                                }
+                                setDialogState(() {
+                                  isCarton = false;
+                                  final currentP = double.tryParse(priceCtrl.text.trim()) ?? 0.0;
+                                  if (currentP > 0 && product.unitsPerCarton > 0) {
+                                    final pieceP = currentP / product.unitsPerCarton;
+                                    priceCtrl.text = pieceP.toStringAsFixed(pieceP == pieceP.roundToDouble() ? 0 : 4);
+                                  }
+                                });
+                              }
                             },
                           ),
                         ],

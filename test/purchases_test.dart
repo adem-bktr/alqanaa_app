@@ -3,8 +3,32 @@ import 'package:alqanaa_app/models/models.dart';
 import 'package:alqanaa_app/services/data_service.dart';
 
 void main() {
-  group('Purchases and Suppliers 18 Mandatory Tests', () {
-    test('1. Prevent adding same product twice in one invoice (merged to 1 row)', () {
+  group('Purchases and Suppliers Unit Tests', () {
+    test('1. Carton purchase price calculation formula test (27.0833 DA * 24 = 650 DA)', () {
+      final unitsPerCarton = 24;
+      final piecePurchasePrice = 27.083333333333332;
+
+      final calculatedCartonPrice = piecePurchasePrice * unitsPerCarton;
+      expect(calculatedCartonPrice.toStringAsFixed(1), '650.0');
+
+      // شراء كرتون واحد
+      final cartonQty = 1.0;
+      final lineTotal = cartonQty * calculatedCartonPrice;
+      final stockPiecesAdded = cartonQty * unitsPerCarton;
+
+      expect(lineTotal, 650.0);
+      expect(stockPiecesAdded, 24.0);
+
+      // شراء كرتونين
+      final cartonQty2 = 2.0;
+      final lineTotal2 = cartonQty2 * calculatedCartonPrice;
+      final stockPiecesAdded2 = cartonQty2 * unitsPerCarton;
+
+      expect(lineTotal2, 1300.0);
+      expect(stockPiecesAdded2, 48.0);
+    });
+
+    test('2. Prevent adding same product twice in one invoice (merged to 1 row)', () {
       final items = [
         {
           'productId': 'prod_A',
@@ -36,7 +60,7 @@ void main() {
       expect(merged.first['total'], 1500.0);
     });
 
-    test('2. Adding new quantity to an existing item merges quantity correctly', () {
+    test('3. Adding new quantity to an existing item merges quantity correctly', () {
       final existingItem = {
         'productId': 'prod_B',
         'quantity': 4.0,
@@ -52,7 +76,7 @@ void main() {
       expect(newTotal, 1400.0);
     });
 
-    test('3. Unit conversion to base units before merging (carton vs pieces)', () {
+    test('4. Unit conversion to base units before merging (carton vs pieces)', () {
       final item1 = {
         'productId': 'prod_C',
         'quantity': 1.0, // 1 كرتون
@@ -75,26 +99,6 @@ void main() {
       double totalPieces = pieces1 + pieces2;
 
       expect(totalPieces, 30.0);
-    });
-
-    test('4. Correct carton and piece conversion (qty * unitsPerCarton)', () {
-      final item = {
-        'productId': 'p1',
-        'productName': 'Biscuits',
-        'quantity': 5.0, // 5 كراتين
-        'purchasePrice': 1000.0,
-        'isCarton': true,
-        'isWeighed': false,
-        'unitsPerCarton': 24, // 24 حبة في الكرتون
-      };
-
-      final qty = (item['quantity'] as num).toDouble();
-      final isCarton = item['isCarton'] == true;
-      final upc = item['unitsPerCarton'] as int;
-
-      final double piecesAdded = isCarton ? (qty * upc) : qty;
-
-      expect(piecesAdded, 120.0); // 5 * 24 = 120 قطعة
     });
 
     test('5. Product price mismatch handling without catalog corruption', () {
