@@ -1891,8 +1891,30 @@ class DataService {
     });
   }
 
-  /// ✅ حفظ وصل الشراء: إضافة المخزون وتسجيل الحركة حصانة ضد التزامن (قراءات أولاً ثم كتابات)
+  /// ✅ حفظ وصل الشراء: تجميع الكميات حسب المنتج + قراءات أولاً ثم كتابات في المعاملة
   static Future<void> savePurchaseInvoice(app_models.PurchaseInvoice invoice) async {
+    // ── فحص البيانات قبل المعاملة ──
+    if (invoice.supplierId.trim().isEmpty) {
+      throw Exception('يرجى تحديد المورد');
+    }
+    if (invoice.items.isEmpty) {
+      throw Exception('يرجى إضافة منتج واحد على الأقل في وصل الشراء');
+    }
+    for (final item in invoice.items) {
+      final pid = item['productId']?.toString() ?? '';
+      if (pid.trim().isEmpty) {
+        throw Exception('يوجد عنصر بدون معرف منتج صالح');
+      }
+      final qty = toDouble(item['quantity']);
+      final price = toDouble(item['purchasePrice']);
+      if (qty <= 0) {
+        throw Exception('كمية المنتج "${item['productName']}" يجب أن تكون أكبر من الصفر');
+      }
+      if (price < 0) {
+        throw Exception('سعر شراء المنتج "${item['productName']}" لا يمكن أن يكون سالباً');
+      }
+    }
+
     final invoiceRef = _db.collection('purchases').doc(invoice.id);
     final supplierRef = _db.collection('suppliers').doc(invoice.supplierId);
 
@@ -1906,33 +1928,55 @@ class DataService {
 
       final supDoc = await transaction.get(supplierRef);
       if (!supDoc.exists) {
-        throw Exception('المورد المحدد غير موجود');
+        throw Exception('المورد المحدد غير موجود في قاعدة البيانات');
       }
 
+      // تجميع عناصر الوصل حسب productId لحساب المجموع الصافي لكل منتج
+      final Map<String, double> groupedPieces = {};
+      for (final item in invoice.items) {
+        final pid = item['productId']?.toString() ?? '';
+        final qty = toDouble(item['quantity']);
+        final isCarton = item['isCarton'] == true;
+        final isWeighed = item['isWeighed'] == true;
+        final unitsPerCarton = toInt(item['unitsPerCarton'] ?? 1);
+
+        final double piecesAdded = isWeighed
+            ? qty
+            : (isCarton ? (qty * (unitsPerCarton > 0 ? unitsPerCarton : 1)) : qty);
+
+        groupedPieces[pid] = (groupedPieces[pid] ?? 0.0) + piecesAdded;
+      }
+
+      // قراءة مستند كل منتج فريد مرة واحدة فقط داخل المعاملة
       final productDocs = <String, DocumentSnapshot<Map<String, dynamic>>>{};
-      for (final item in invoice.items) {
-        final pid = item['productId']?.toString() ?? '';
-        if (pid.isNotEmpty && !productDocs.containsKey(pid)) {
-          final pRef = _db.collection('products').doc(pid);
-          final pDoc = await transaction.get(pRef);
-          if (!pDoc.exists) {
-            throw Exception('المنتج "${item['productName']}" غير موجود في قاعدة البيانات');
-          }
-          productDocs[pid] = pDoc;
+      for (final pid in groupedPieces.keys) {
+        final pRef = _db.collection('products').doc(pid);
+        final pDoc = await transaction.get(pRef);
+        if (!pDoc.exists) {
+          throw Exception('أحد المنتجات المطلوبة غير موجود في قاعدة البيانات');
         }
+        productDocs[pid] = pDoc;
       }
 
-      // ── 2. VALIDATION ──
-      if (invoice.total < 0 || invoice.paidAmount < 0) {
-        throw Exception('المبالغ يجب أن تكون موجبة');
+      // ── 2. WRITES AFTER ALL READS ──
+      // أ) تحديث المخزون مرة واحدة لكل منتج فريد
+      for (final pid in groupedPieces.keys) {
+        final pDoc = productDocs[pid]!;
+        final currentStock = toDouble(pDoc.data()?['stockQuantity']);
+        final piecesAdded = groupedPieces[pid]!;
+        final newStock = currentStock + piecesAdded;
+
+        final pRef = _db.collection('products').doc(pid);
+        transaction.update(pRef, {
+          'stockQuantity': newStock,
+        });
       }
 
-      // ── 3. WRITES AFTER ALL READS (جميع الكتابات بعد القراءات) ──
+      // ب) تسجيل حركات المخزون لكل عنصر في الوصل
       for (final item in invoice.items) {
         final pid = item['productId']?.toString() ?? '';
-        if (pid.isEmpty) continue;
         final pDoc = productDocs[pid];
-        if (pDoc == null || !pDoc.exists) continue;
+        if (pDoc == null) continue;
 
         final qty = toDouble(item['quantity']);
         final isCarton = item['isCarton'] == true;
@@ -1944,14 +1988,7 @@ class DataService {
             : (isCarton ? (qty * (unitsPerCarton > 0 ? unitsPerCarton : 1)) : qty);
 
         final currentStock = toDouble(pDoc.data()?['stockQuantity']);
-        final newStock = currentStock + piecesAdded;
 
-        final pRef = _db.collection('products').doc(pid);
-        transaction.update(pRef, {
-          'stockQuantity': newStock,
-        });
-
-        // تسجيل حركة المخزون
         final movRef = _db.collection('stock_movements').doc();
         transaction.set(movRef, {
           'id': movRef.id,
@@ -1964,13 +2001,13 @@ class DataService {
           'supplierId': invoice.supplierId,
           'supplierName': invoice.supplierName,
           'stockBefore': currentStock,
-          'stockAfter': newStock,
+          'stockAfter': currentStock + groupedPieces[pid]!,
           'date': invoice.date,
           'createdAt': FieldValue.serverTimestamp(),
         });
       }
 
-      // ب) تحديث رصيد المورد
+      // ج) تحديث رصيد المورد
       final curPurchases = toDouble(supDoc.data()?['totalPurchases']);
       final curPaid = toDouble(supDoc.data()?['totalPaid']);
       final curRemaining = toDouble(supDoc.data()?['totalRemaining']);
@@ -1982,13 +2019,13 @@ class DataService {
         'updatedAt': FieldValue.serverTimestamp(),
       });
 
-      // ج) حفظ وصل الشراء
+      // د) حفظ وصل الشراء
       final invData = invoice.toJson();
       invData['createdAt'] = FieldValue.serverTimestamp();
       invData['updatedAt'] = FieldValue.serverTimestamp();
       transaction.set(invoiceRef, invData);
 
-      // د) تسجيل دفعة الشراء المرفقة
+      // هـ) تسجيل دفعة الشراء المرفقة مع الوصل
       if (invoice.paidAmount > 0) {
         final payRef = _db.collection('supplier_payments').doc();
         transaction.set(payRef, {
@@ -2005,112 +2042,128 @@ class DataService {
     });
   }
 
-  /// ✅ إلغاء وصل الشراء وعكس المخزون مع فحص كفاية المخزون (قراءات أولاً ثم كتابات)
+  /// ✅ إلغاء وصل الشراء وعكس المخزون مع التجميع وفحص المخزون الفعلي من Firestore
   static Future<void> cancelPurchaseInvoice(app_models.PurchaseInvoice invoice) async {
     final invoiceRef = _db.collection('purchases').doc(invoice.id);
     final supplierRef = _db.collection('suppliers').doc(invoice.supplierId);
 
     await _db.runTransaction((transaction) async {
-      // ── 1. READS FIRST ──
+      // ── 1. READS FIRST (قراءة المستندات الحقيقية المخزنة في Firestore) ──
       final invDoc = await transaction.get(invoiceRef);
-      if (!invDoc.exists) throw Exception('وصل الشراء غير موجود');
-      final currentStatus = (invDoc.data()?['status'] ?? 'active').toString();
+      if (!invDoc.exists) throw Exception('وصل الشراء غير موجود في قاعدة البيانات');
+      final invData = invDoc.data() ?? {};
+
+      final currentStatus = (invData['status'] ?? 'active').toString();
       if (currentStatus == 'cancelled') {
         throw Exception('وصل الشراء ملغى مسبقاً');
       }
 
+      // استخراج البيانات الحقيقية للوصل من Firestore
+      final savedInvoice = app_models.PurchaseInvoice.fromJson(invData);
+
       final supDoc = await transaction.get(supplierRef);
-      if (!supDoc.exists) throw Exception('المورد غير موجود');
+      if (!supDoc.exists) throw Exception('المورد المحدد غير موجود');
 
-      final productDocs = <String, DocumentSnapshot<Map<String, dynamic>>>{};
-      for (final item in invoice.items) {
-        final pid = item['productId']?.toString() ?? '';
-        if (pid.isNotEmpty && !productDocs.containsKey(pid)) {
-          final pRef = _db.collection('products').doc(pid);
-          final pDoc = await transaction.get(pRef);
-          if (!pDoc.exists) {
-            throw Exception('المنتج "${item['productName']}" غير موجود في قاعدة البيانات');
-          }
-          productDocs[pid] = pDoc;
-        }
-      }
-
-      // ── 2. VALIDATION (فحص المخزون قبل الخصم - منع المخزون السالب) ──
-      for (final item in invoice.items) {
+      // تجميع الكميات المطلوبة للخصم حسب productId
+      final Map<String, double> groupedPiecesToSubtract = {};
+      for (final item in savedInvoice.items) {
         final pid = item['productId']?.toString() ?? '';
         if (pid.isEmpty) continue;
-        final pDoc = productDocs[pid];
-        if (pDoc == null || !pDoc.exists) continue;
 
         final qty = toDouble(item['quantity']);
         final isCarton = item['isCarton'] == true;
         final isWeighed = item['isWeighed'] == true;
         final unitsPerCarton = toInt(item['unitsPerCarton'] ?? 1);
 
-        final double piecesToSubtract = isWeighed
+        final double pieces = isWeighed
             ? qty
             : (isCarton ? (qty * (unitsPerCarton > 0 ? unitsPerCarton : 1)) : qty);
 
+        groupedPiecesToSubtract[pid] = (groupedPiecesToSubtract[pid] ?? 0.0) + pieces;
+      }
+
+      // قراءة جميع مستندات المنتجات مرة واحدة
+      final productDocs = <String, DocumentSnapshot<Map<String, dynamic>>>{};
+      for (final pid in groupedPiecesToSubtract.keys) {
+        final pRef = _db.collection('products').doc(pid);
+        final pDoc = await transaction.get(pRef);
+        if (!pDoc.exists) {
+          throw Exception('أحد منتجات الوصل غير موجود في قاعدة البيانات');
+        }
+        productDocs[pid] = pDoc;
+      }
+
+      // ── 2. VALIDATION (فحص كفاية المخزون لكل منتج قبل إجراء أي خصم) ──
+      for (final pid in groupedPiecesToSubtract.keys) {
+        final pDoc = productDocs[pid]!;
         final currentStock = toDouble(pDoc.data()?['stockQuantity']);
-        if (currentStock < piecesToSubtract) {
-          final pName = pDoc.data()?['name'] ?? item['productName'];
+        final needed = groupedPiecesToSubtract[pid]!;
+
+        if (currentStock < needed) {
+          final pName = pDoc.data()?['name'] ?? 'منتج';
           throw Exception(
-            'تعذر إلغاء وصل الشراء: تم استهلاك كمية من المنتج "$pName" والمخزون الحالي ($currentStock) غير كافٍ لخصم الكمية المضافة ($piecesToSubtract)',
+            'تعذر إلغاء وصل الشراء: تم استهلاك كمية من المنتج "$pName" والمخزون الحالي ($currentStock) غير كافٍ لخصم الكمية المضافة ($needed)',
           );
         }
       }
 
       // ── 3. WRITES AFTER ALL READS ──
-      for (final item in invoice.items) {
+      // أ) خصم المخزون لكل منتج فريد
+      for (final pid in groupedPiecesToSubtract.keys) {
+        final pDoc = productDocs[pid]!;
+        final currentStock = toDouble(pDoc.data()?['stockQuantity']);
+        final needed = groupedPiecesToSubtract[pid]!;
+        final newStock = currentStock - needed;
+
+        final pRef = _db.collection('products').doc(pid);
+        transaction.update(pRef, {
+          'stockQuantity': newStock,
+        });
+      }
+
+      // ب) تسجيل حركات إلغاء المخزون لكل عنصر
+      for (final item in savedInvoice.items) {
         final pid = item['productId']?.toString() ?? '';
-        if (pid.isEmpty) continue;
         final pDoc = productDocs[pid];
-        if (pDoc == null || !pDoc.exists) continue;
+        if (pDoc == null) continue;
 
         final qty = toDouble(item['quantity']);
         final isCarton = item['isCarton'] == true;
         final isWeighed = item['isWeighed'] == true;
         final unitsPerCarton = toInt(item['unitsPerCarton'] ?? 1);
 
-        final double piecesToSubtract = isWeighed
+        final double pieces = isWeighed
             ? qty
             : (isCarton ? (qty * (unitsPerCarton > 0 ? unitsPerCarton : 1)) : qty);
 
         final currentStock = toDouble(pDoc.data()?['stockQuantity']);
-        final newStock = currentStock - piecesToSubtract;
 
-        final pRef = _db.collection('products').doc(pid);
-        transaction.update(pRef, {
-          'stockQuantity': newStock,
-        });
-
-        // حركة إلغاء المخزون
         final movRef = _db.collection('stock_movements').doc();
         transaction.set(movRef, {
           'id': movRef.id,
           'productId': pid,
           'productName': pDoc.data()?['name'] ?? item['productName'],
           'arabicName': pDoc.data()?['arabicName'] ?? item['arabicName'],
-          'quantityAdded': -piecesToSubtract,
+          'quantityAdded': -pieces,
           'type': 'purchase_cancel',
-          'purchaseInvoiceId': invoice.id,
-          'supplierId': invoice.supplierId,
-          'supplierName': invoice.supplierName,
+          'purchaseInvoiceId': savedInvoice.id,
+          'supplierId': savedInvoice.supplierId,
+          'supplierName': savedInvoice.supplierName,
           'stockBefore': currentStock,
-          'stockAfter': newStock,
+          'stockAfter': currentStock - groupedPiecesToSubtract[pid]!,
           'date': app_models.fmtDate(DateTime.now()),
           'createdAt': FieldValue.serverTimestamp(),
         });
       }
 
-      // عكس التأثير المالي على المورد بشكل صحيح
+      // ج) عكس التأثير المالي على المورد
       final curPurchases = toDouble(supDoc.data()?['totalPurchases']);
       final curPaid = toDouble(supDoc.data()?['totalPaid']);
       final curRemaining = toDouble(supDoc.data()?['totalRemaining']);
 
-      final newPurchases = (curPurchases - invoice.total) < 0 ? 0.0 : (curPurchases - invoice.total);
-      final newPaid = (curPaid - invoice.paidAmount) < 0 ? 0.0 : (curPaid - invoice.paidAmount);
-      final newRemaining = (curRemaining - invoice.remainingAmount) < 0 ? 0.0 : (curRemaining - invoice.remainingAmount);
+      final newPurchases = (curPurchases - savedInvoice.total) < 0 ? 0.0 : (curPurchases - savedInvoice.total);
+      final newPaid = (curPaid - savedInvoice.paidAmount) < 0 ? 0.0 : (curPaid - savedInvoice.paidAmount);
+      final newRemaining = (curRemaining - savedInvoice.remainingAmount) < 0 ? 0.0 : (curRemaining - savedInvoice.remainingAmount);
 
       transaction.update(supplierRef, {
         'totalPurchases': newPurchases,
@@ -2119,6 +2172,7 @@ class DataService {
         'updatedAt': FieldValue.serverTimestamp(),
       });
 
+      // د) تحديث حالة الوصل إلى cancelled
       transaction.update(invoiceRef, {
         'status': 'cancelled',
         'updatedAt': FieldValue.serverTimestamp(),
@@ -2126,7 +2180,7 @@ class DataService {
     });
   }
 
-  /// ✅ إضافة تسديد للمورد وتحديث رصيده مع فحص عدم تجاوز الدين (قراءات أولاً ثم كتابات)
+  /// ✅ إضافة تسديد للمورد وتحديث رصيده ورصيد الوصل المرتبط به (إن وجد)
   static Future<void> addSupplierPayment({
     required String supplierId,
     required double amount,
@@ -2140,22 +2194,55 @@ class DataService {
     final supplierRef = _db.collection('suppliers').doc(supplierId);
     final payRef = _db.collection('supplier_payments').doc();
 
+    final DocumentReference<Map<String, dynamic>>? invoiceRef = (purchaseInvoiceId != null && purchaseInvoiceId.isNotEmpty)
+        ? _db.collection('purchases').doc(purchaseInvoiceId)
+        : null;
+
     await _db.runTransaction((transaction) async {
-      // ── 1. READ FIRST ──
+      // ── 1. READS FIRST (جميع القراءات في بداية المعاملة) ──
       final supDoc = await transaction.get(supplierRef);
-      if (!supDoc.exists) throw Exception('المورد غير موجود');
+      if (!supDoc.exists) throw Exception('المورد غير موجود في قاعدة البيانات');
+
+      DocumentSnapshot<Map<String, dynamic>>? invDoc;
+      if (invoiceRef != null) {
+        invDoc = await transaction.get(invoiceRef);
+        if (!invDoc.exists) throw Exception('وصل الشراء المرتبط غير موجود');
+        final invStatus = (invDoc.data()?['status'] ?? 'active').toString();
+        if (invStatus == 'cancelled') throw Exception('لا يمكن الدفع على وصل شراء ملغى');
+      }
 
       final curPaid = toDouble(supDoc.data()?['totalPaid']);
       final curRemaining = toDouble(supDoc.data()?['totalRemaining']);
 
       // ── 2. VALIDATION ──
-      if (curRemaining >= 0 && amount > (curRemaining + 0.01)) {
-        throw Exception(
-          'لا يمكن دفع مبلغ (${amount.toStringAsFixed(2)} دج) أكبر من الدين المتبقي للمورد (${curRemaining.toStringAsFixed(2)} دج)',
-        );
+      if (invDoc != null && invDoc.exists) {
+        final invTotal = toDouble(invDoc.data()?['total']);
+        final invPaid = toDouble(invDoc.data()?['paidAmount']);
+        final invRemaining = invTotal - invPaid;
+
+        if (amount > (invRemaining + 0.01)) {
+          throw Exception(
+            'المبلغ المدفوع (${amount.toStringAsFixed(2)} دج) أكبر من المتبقي على الوصل (${invRemaining.toStringAsFixed(2)} دج)',
+          );
+        }
+
+        final newInvPaid = invPaid + amount;
+        final newInvRemaining = (invTotal - newInvPaid) < 0 ? 0.0 : (invTotal - newInvPaid);
+
+        transaction.update(invoiceRef!, {
+          'paidAmount': newInvPaid,
+          'remainingAmount': newInvRemaining,
+          'updatedAt': FieldValue.serverTimestamp(),
+        });
+      } else {
+        if (curRemaining >= 0 && amount > (curRemaining + 0.01)) {
+          throw Exception(
+            'لا يمكن دفع مبلغ (${amount.toStringAsFixed(2)} دج) أكبر من الدين المتبقي للمورد (${curRemaining.toStringAsFixed(2)} دج)',
+          );
+        }
       }
 
-      // ── 3. WRITES AFTER READS ──
+      // ── 3. WRITES ──
       final newPaid = curPaid + amount;
       final newRemaining = (curRemaining - amount) < 0 ? 0.0 : (curRemaining - amount);
 
